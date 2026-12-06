@@ -1,0 +1,54 @@
+PC TUNE-UP TOOLKIT 3.9 - START HERE (one page)
+=========================================================================
+
+NOTE (source repository): the compiled "PC Tune-up Toolkit.exe" is not in this
+repository. Start the app with Start.cmd, or build the .exe from src\launcher
+(see BUILD.md there). Wherever this guide says the .exe, Start.cmd does the same.
+
+1. If this came as a zip: right-click the zip > Properties > tick
+   Unblock > OK, then extract the whole folder. Do not run it from
+   inside the zip.
+
+2. Double-click "PC Tune-up Toolkit" (red lightning icon).
+   "Windows protected your PC"? Click More info > Run anyway (the app
+   is home-made and not code-signed). Blocked by Smart App Control or
+   antivirus? Try Start.cmd. If that is blocked too, do not turn
+   protection off for it; help that PC another way.
+
+3. Simple tab > Check my PC. It only reads; nothing changes.
+
+4. Tick what you want fixed > Fix ticked items. Nothing is pre-ticked.
+   A restore point is made before the first change. Settings can be
+   undone (Advanced > Undo changes, or Undo.cmd).
+
+5. Visit report: one page of what was checked and changed. Since last
+   time: what changed since the previous check on this PC.
+
+Before bigger work: Advanced > Back up files first copies Desktop,
+Documents and Pictures to a USB drive (copy only, nothing ticked for
+you, nothing on the PC is moved or deleted).
+
+Never touched: personal files, games, game saves and worlds, wallpaper,
+browser logins, security and anti-cheat software, Edge WebView2, and
+anything on this PC's never-touch.txt. See Advanced > Protected on this
+PC. Game launchers and chat apps at startup are only ever offered, with
+an "ask the owner first" note.
+
+To protect more on a PC: edit never-touch.txt next to the app, one name
+or path per line; "startup: <name>" also keeps it on at startup, and
+"startup only: <name>" only keeps it on at startup. If the file is
+broken, the app changes nothing until it is fixed.
+
+No window? Start-TextMode.cmd opens the same tools as a text menu.
+
+What is in this folder:
+  PC Tune-up Toolkit.exe   Start here (the main window)
+  Start.cmd                The same window, if the .exe is blocked
+  Start-TextMode.cmd       The same tools as a text menu
+  Undo.cmd                 Undo this toolkit's settings changes
+  never-touch.txt          Your own list of things to protect
+  Reports                  Visit reports (made when you first run it)
+  Toolkit                  The app itself; keep it next to the .exe
+  README.txt               The full guide
+
+Full guide: README.txt. Older changes: Toolkit\CHANGELOG.txt.

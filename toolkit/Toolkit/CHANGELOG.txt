@@ -1,0 +1,671 @@
+PC TUNE-UP TOOLKIT - CHANGELOG (older versions)
+=========================================================================
+What changed in each version before 3.9. The current version is
+described in README.txt next to the app.
+
+WHAT'S NEW IN 3.8
+- One main flow: Simple > Check my PC > Fix ticked items. Clean,
+  Gaming and Uninstall are under Advanced.
+- One visit report (replaces the visit receipt, fix-it sheet and
+  checkup report) and one Since last time page (replaces Compare with
+  the last check and Health trend; the boot-time column is gone).
+- Tech handoff page replaces the low-RAM/small-SSD playbook. The
+  technician links moved into one Tech tools list.
+- New: Back up files first, Disk errors card, Upgrade options card,
+  Defender's last full scan, Protected on this PC, live wallpaper
+  protection, Smart App Control notice.
+- Startup: security, anti-cheat and VPN stay protected; game launchers
+  and chat apps are offered with an "ask the owner first" note.
+- A broken never-touch file now blocks changes with a visible banner.
+- Copy never-touch from a USB stick shows the new lines first, looks at
+  USB sticks first and writes .txt files only. The USB stick check is
+  read-only and ignores never-touch.txt (it is meant to be edited).
+- Removed: the checkup reminder (an Undo entry from 3.7 can still remove
+  an old one), the playbook, copying reports to the stick.
+- Dark mode: turning it off puts every text colour back.
+
+WHAT'S NEW IN 3.7
+- After a job, the fix-it sheet is a customer-facing visit receipt
+  (same red accent). It lists what was ticked and applied, what was
+  skipped, and what was undone, plus a line that protected items
+  (games, saves, wallpaper, and the never-touch list) were not
+  touched when the session log shows that. It only states what was
+  actually recorded. The before-and-after cleanup comparison page
+  is still saved separately. View fix-it sheet still opens the
+  receipt.
+- Health trend is a read-only table of free space, boot time and
+  (on laptops) battery capacity from Reports already saved on this
+  PC. It does not re-read the Windows boot log.
+- When this PC has 8 GB of RAM or less, or a small drive (256 GB or
+  less) is nearly full, Simple shows a short "what actually helps on this PC" list gathered from the cards already on screen. Nothing is
+  auto-applied.
+- An optional checkup reminder (off by default) can open the toolkit
+  every 1 to 12 weeks after you tick it and confirm. It uses the
+  built-in Task Scheduler and never runs fixes. Turn it off from the
+  same button or from Undo.
+- Copy never-touch from a USB stick merges new lines into the copy
+  next to the app. Existing lines are kept. Built-in protections stay
+  as they are.
+- USB job wrap-up copies this visit's reports to the stick and checks
+  the stick's toolkit against the official sidecar next to the zip
+  (not inside it). Mismatches are reported only. The toolkit on the
+  stick is not overwritten.
+
+WHAT'S NEW IN 3.6.1
+- Clean & speed up starts with nothing pre-ticked, the same consent-first
+  rule as Simple. Tick the items you want, then start. A restore point is
+  still made before the first change. "Start the safe cleanup" on the home
+  screen is still the usual recommended job, and it still asks before it
+  runs.
+- Unused leftover helpers were removed from the shipped scripts. Behaviour
+  you already use is unchanged.
+
+WHAT'S NEW IN 3.6
+- Simple checkup results are split into Needs fixing, Worth a look, and
+  Fine. Harmless items (temporary files, known-harmless devices such as
+  a Synthetic Gamepad with error 28, and normal inventories) never count
+  as problems. The title is a one-line verdict such as "2 things worth fixing" or "Your PC looks healthy", not a scary issue count.
+- Every fix row says what it changes and whether it can be undone
+  (settings: yes; deletions and uninstalls: no). Nothing is pre-ticked.
+  Nothing runs until you tick it and confirm.
+- A one-page plain-English checkup report (red accent) is saved in
+  Reports as checkup.html and can be opened with View checkup report.
+- A user-editable never-touch list (never-touch.txt or never-touch.json
+  next to the app) adds to the built-in protections. Built-in defaults
+  cover common game launchers, game saves and worlds, wallpaper files,
+  Edge WebView2, drivers and runtimes. They are not tied to one PC.
+- High performance is never recommended while a laptop is on battery.
+
+WHAT'S NEW IN 3.5
+- After a Simple check, Compare with the last check appears when a
+  previous check is on this PC. After a fix, Simple can show a one-line
+  before-and-after for free space and startup apps. A small Getting ready to game? link opens Gaming boost.
+- Gaming boost now lists the top background CPU and RAM users right
+  now, report-only. Nothing is closed automatically. The (names on the never-touch list) bot,
+  python, and other protected items are listed only. A pending Windows
+  Update restart uses the same Restart now confirm as the existing
+  restart card.
+- Gaming boost fixes, uninstalls, and Simple fixes each write the same
+  kind of printable fix-it sheet as cleanup (what was wrong, what
+  changed, how to undo it, and what was not touched). View fix-it sheet
+  opens it, and you can optionally copy it to the Desktop. No leftover
+  backup files are kept.
+- When the toolkit is started from a USB drive, it begins in read-only
+  mode: you can check the PC and save reports to the stick. Cleanup,
+  gaming fixes, uninstalls, and Simple fixes need a one-time Allow changes on this PC choice for that session, shown on a clear banner.
+  If the stick cannot be written, the same first-run fallback applies.
+
+WHAT'S NEW IN 3.4
+- One "Are your files backed up?" answer covers File History, OneDrive
+  folder backup, and Windows Backup. It is report-only: this toolkit
+  never starts a backup, never signs you in, never buys storage, and
+  never enters a key. Windows Backup status is "not read" unless a
+  documented official status is available. The existing File History
+  and OneDrive cards, and Full details, stay as they are.
+- Downloads and other well-known personal folders show a size, with
+  only an Open folder button. Nothing is deleted. Storage Sense still
+  warns that Downloads are not cleaned unless you turn that option on.
+  Games, saves, and wallpaper stay protected.
+- After you opt in to Check for pending updates, Simple and the
+  Windows updates card say in plain English whether updates are
+  waiting, a restart is needed, a recent update failed, none were
+  found, or the check could not run. The default health check stays
+  offline and still does not look online for updates.
+- In limited mode, Simple explains that Restart as admin unlocks a
+  few administrator-only checks and optional fixes (for example
+  restore points), and that saying No to the Windows prompt still
+  leaves every read-only check and every Settings button working.
+  This toolkit never auto-elevates and never asks for a password.
+
+WHAT'S NEW IN 3.3
+- Clean up buttons use a labeled reclaimable estimate only, never the
+  free-space figure. If there is no estimate, the button stays
+  "Free up space."
+- Noisy Simple rows (Windows support, Audio, and similar inventories)
+  now use a short first-time sentence. Device names stay out of Simple
+  and the shareable summary. The full text stays in Advanced.
+- Needs attention is for a real next step. Long uptime alone is no
+  longer flagged. Simple shows What to do next (at most three official
+  actions) and a line that this check did not look online for new
+  updates. When Windows is waiting to finish updates, Restart now is
+  offered only after a confirm.
+- The health check reports a temporary Windows profile (read-only).
+  If Windows signed you in with one, it warns that files from this
+  session can be lost at sign-out, links Microsoft's article, and
+  offers Restart only after you confirm. It never edits the profile
+  list, never changes accounts, and never disables antivirus.
+
+WHAT'S NEW IN 3.2
+- Every Needs attention row in Simple mode now has a specific
+  button label (for example Turn off, or Clean up 2.1 GB) and a
+  one-line note about what happens, which is also shown in the
+  confirm. Irreversible steps still need the opt-in plus a second
+  confirm. Fix all safe ones runs only low-risk, undoable settings
+  after one confirm. Deletes, uninstalls, and anything protected
+  are never included; those keep their own confirm. After the
+  batch you get a short results screen (for example Fixed 3, 1
+  needs a restart) with Restart now and Later. Restart only runs
+  after a further confirm.
+- The check shows readable progress, such as Checking drives...
+  (4 of 12), so the window does not look frozen.
+- An Undo link appears on each item fixed in this session, and
+  uses the existing Undo Centre records.
+- A Dark mode toggle sits in the footer on both tabs and keeps
+  the red accent. It is saved in a Prefs folder next to the app,
+  not in Reports. If Windows High Contrast is on, those system
+  colors are used instead.
+- The Advanced health check groups cards into Speed, Storage,
+  Security, Network, and Other, with a search box. Cards still
+  work the same way.
+
+
+WHAT'S NEW IN 3.1.1
+- The window opens in Simple mode: one big red Check my PC button
+  and the line "Nothing changes without your OK". After the check,
+  only a Needs attention list is shown, in plain English, with one
+  action button per row. Passing checks are folded into
+  "Everything else looks good (N checks)", which you can expand.
+  Items that were not read, or that are just information, sit in a
+  separate "Also worth knowing" group so they are never called
+  looks good. Share summary is the same short shareable text as
+  before. Advanced holds every existing card unchanged. The last
+  tab you picked is remembered (Simple is the default the first
+  time). Actions still go through the existing opt-in, the second
+  confirm for anything that cannot be undone, and limited mode or
+  Restart as admin when a step needs administrator rights.
+
+
+WHAT'S NEW IN 3.1
+- The official zip now ships with a pack-time manifest (SHA256, size,
+  file count, per-file hashes, and the exe hash) computed from the
+  zip itself. The swap script reads that file and stops before
+  touching any live copy if anything does not match. Nobody types
+  those hashes by hand.
+- The self-test writes Larger text, "keep fine cards open", and
+  welcome-seen flags only under its own output folder (SelfTestOut), and it
+  cleans leftover self-test preference files (including a leftover
+  text-size.txt that only says "default") without touching real
+  reports.
+- Saved HTML reports and compare-with-the-last-check pages now use
+  the quiet/short layout: at a glance, what to do next, full text
+  for cards that need a look, and titles only for cards that look
+  fine. "Not read" and Unknown stay out of the looks-fine group.
+  Full details stay under a heading. There is still no score. A
+  shareable HTML copy uses the same redaction as the short
+  shareable summary.
+- What's new is shown once after you upgrade to a newer toolkit
+  version. You can dismiss it. It never appears on the first run
+  (the welcome screen is shown first).
+- If you are not an administrator, or you say No when Windows
+  asks, the toolkit stays open in limited mode. The home screen
+  lists which checks need admin and offers one Restart as admin
+  button (the official Run as administrator prompt). It does not keep asking.
+  The exe starts as a standard user (asInvoker) and only prompts if
+  you choose Restart as admin.
+
+
+WHAT'S NEW IN 3.0
+- Quiet health view: after Check this PC, At a glance and What to
+  do next stay at the top. Cards that need attention, a look, were
+  not read, or are information stay in view, grouped by topic
+  (Storage and space, Security and sign-in, Updates and support,
+  Devices, Power, and so on). Cards that look fine stay behind
+  "Show the N cards that look fine." Problems are never hidden,
+  cards are never merged, and there is no score. Unknown and
+  "not read" never fold into the looks-fine group. You can tick
+  "Keep the cards that look fine open" next to Larger text
+  (off by default). The text menu uses the same quiet order.
+- Short shareable summary by default (menu 41): the same header,
+  the same redaction, and the same "nothing was changed" line.
+  It includes at a glance, what to do next, the full text of
+  cards that need a look, and titles only for cards that look
+  fine. Work or school stays out. The full summary is one click
+  away (or one extra yes in the text menu).
+- High Contrast: when Windows High Contrast is on, the window
+  uses SystemColors (window, text, highlight) so the typography
+  and layout stay readable. There is no in-app dark theme, and
+  this toolkit never changes a Windows setting. When a long
+  check finishes, a live region announces it and keyboard focus
+  moves to the result heading, not back to a spinner that is gone.
+  Larger text still works at 125% and 150% display scaling.
+- First-run reliability (detect only): if the app is running from
+  inside a zip, if a Zone.Identifier mark is still present, or if
+  the Reports folder cannot be written, it says so in plain
+  English. It never runs Unblock-File, never strips the zone
+  mark, and never touches SmartScreen. "Windows protected your
+  PC" / More info / Run anyway stays your choice.
+
+
+WHAT'S NEW IN 2.9
+- First-run and returning polish: the safe-cleanup confirm now shows
+  a Recycle Bin item count and labeled estimates of leftover files
+  that this job may clean (or "not read" when Windows does not
+  report them). After Check this PC, Compare with the last check
+  compares this run with the earlier Check this PC report on the
+  same PC (the existing 2.7 compare, with no score). If there is no
+  earlier check, it shows a plain message rather than an error. A
+  short What to do next list names up to three already-flagged
+  official buttons. When you are not signed in as an administrator,
+  a quiet note says some checks will say Needs admin.
+- Laptop battery health (health check, menu 47, laptops only): when
+  Windows reports both the design capacity and the current
+  full-charge capacity, the Laptop power card shows that as an
+  estimate. If Windows does not report both numbers, it says
+  "not read" and does not guess. There is no replacement cutoff.
+  An optional Make a battery report button saves Windows' official
+  powercfg /batteryreport in the Reports folder only. The toolkit
+  never opens that file and never uploads it. Battery serials and
+  IDs stay hidden. The card stays hidden on desktops. This toolkit
+  never runs powercfg /energy and never changes a power plan.
+- Work or school (health check, menu 67): report-only YES/NO join
+  flags from dsregcmd /status, plus whether the PC is part of a
+  domain. The card is information only. It never shows a tenant,
+  device, or domain name, and it is never included in the shareable
+  summary. A button opens Access work or school in Settings. This
+  toolkit never joins, leaves, or unenrolls a work or school
+  account. Text menu 68 compares with the last check.
+
+
+WHAT'S NEW IN 2.8
+- Backup (health check, menu 64): shows whether File History is on
+  and, when Windows reports it, until when your files are protected.
+  If Windows does not report the protection status, the card says
+  "not read" and does not guess. A missing, full, or unwritable
+  backup drive is explained in plain English. The OneDrive card is
+  separate: folder backup to the cloud is not the same as File
+  History versions on a drive. Buttons open Backup settings, File
+  History, and Microsoft's File History article. This toolkit never
+  turns File History on, never picks a drive, and never starts a
+  backup.
+- Windows activation (health check, menu 65): report-only status
+  from Windows' own license state (activated, not activated, or in
+  a grace period). A button opens Activation settings. A second
+  button opens Microsoft's official "Activate Windows" article.
+  This toolkit never runs slmgr, never activates Windows, and never
+  shows a product key, a partial product key, an Installation ID,
+  or a Confirmation ID in a card, a report, the shareable summary,
+  or raw values. The check stays offline.
+- Sign-in and Remote Desktop (health check, menu 66): report-only.
+  Automatic sign-in and User Account Control off are called out as
+  needs attention, with a plain-English why. Remote Desktop
+  accepting connections is worth a look (it may be on purpose).
+  On Windows Home, "cannot accept Remote Desktop connections" is
+  information, not an error. Buttons open User Accounts, User
+  Account Control settings, and Remote Desktop settings. This
+  toolkit never changes those settings, never reads or shows the
+  automatic-sign-in password, and does not use the firewall or
+  open network ports to check Remote Desktop.
+
+
+WHAT'S NEW IN 2.7
+- Crash-safe log: each job log line is written and flushed at once, so a
+  crash does not lose the last lines. Unexpected window or worker errors
+  are written to the same session log. Recovery keys, key IDs and
+  protector IDs are never kept in the log.
+- Resume and retry a cleanup: if a cleanup did not finish, the toolkit
+  offers Continue the cleanup. Nothing starts until you choose it. It
+  checks that the saved step state belongs to this PC and this toolkit
+  version; a mismatch starts a new job and explains why in plain
+  English. A step that was partway through is incomplete, not done.
+  A restore point already made for this job is not made again. You are
+  asked again before the Recycle Bin or any other step that cannot be
+  undone. If some steps failed, the done page offers Retry the failed
+  steps (off unless you click it).
+- Health check on a slow or old PC: folder-size and space walks stop
+  after a time or file limit so the PC stays usable. Any partial count
+  is labeled as an estimate. Every card still appears. When the space
+  list could not finish, a Measure where space goes button runs a
+  longer count. The health check stays offline and changes nothing.
+- Compare two saved checks: each Check this PC run is saved under
+  Reports as check.json and a short page. From the health view, or
+  text menu 62, you can pick two saved runs and see what got better,
+  worse, or stayed the same (at a glance, free space, startup apps,
+  and card levels). There is no score. Items skipped on the quick
+  check are not treated as measured. The page uses the same hiding
+  rules as the shareable summary. Menu 63 lists saved checks and lets
+  you delete a Check this PC report. Cleanup before/after reports stay
+  with the job folder so Undo still works.
+
+WHAT'S NEW IN 2.6
+- First-run clarity and a one-click recommended path: the welcome
+  screen and the Start the safe cleanup confirm now use the same
+  button names as the home screen, and they list what the recommended
+  job does. Start the safe cleanup stays the one recommended path.
+  Optional items in Clean & speed up stay off unless you tick them.
+- At a glance: the health check and the shareable summary start with
+  a short count of what needs attention, what to look at, what was
+  not read, and what looks fine. "Not read" is never shown as OK.
+  Needs attention and Look are listed first. The shareable summary
+  still starts with the exact header line, then the at-a-glance line.
+- Larger text: a checkbox at the bottom of the window. The choice is
+  saved in the Reports folder next to welcome-seen.txt and is used
+  the next time you open the toolkit. The window wraps text so it
+  still fits at 125% and 150% display scaling.
+- Keyboard: Tab moves between buttons, Enter confirms the main
+  action, Esc cancels, and the focused button has a visible outline.
+  Buttons have names a screen reader can speak.
+- Restartable apps (health check, menu 59): report-only. Explains
+  the Sign-in options switch that reopens apps after sign-in (not
+  the same as startup apps). A button opens Sign-in options. This
+  toolkit does not change the setting, because Microsoft does not
+  officially document how it is stored, so the on/off state is not
+  confirmed here.
+- Device encryption (health check, menu 60): report-only status
+  for Device encryption / BitLocker (on, off, not available, or
+  not read). A button opens Device encryption settings. A second
+  button opens Microsoft's official "Find your BitLocker recovery
+  key" article. This toolkit never turns encryption on or off, and
+  it never shows a recovery key, key ID, or protector details in a
+  card, a report, the shareable summary, or raw values.
+- Restart and failed updates: official Windows Update troubleshooter
+  buttons (Settings or Get Help) and an Optional updates button, in
+  addition to Open Windows Update. This toolkit never installs
+  updates and never restarts the PC.
+- Camera (health check, menu 61): report-only status of camera and
+  imaging devices, plus official Camera troubleshooter buttons and
+  Camera / camera-privacy Settings. No camera is not an error. This
+  toolkit never disables a camera and never changes camera privacy.
+  Camera device names stay out of the shareable summary.
+
+WHAT'S NEW IN 2.5
+- Printers (health check, menu 55): lists installed printers and
+  whether the Print Spooler is running, using language-neutral status
+  codes. Buttons open Printers settings and the official printer
+  troubleshooter in Settings (Other troubleshooters) or Get Help.
+  This toolkit does not use the older MSDT tool. Optional: restart
+  the Print Spooler (needs admin, one confirm). Clearing the print
+  queue is a separate action: it cancels waiting jobs, asks twice,
+  warns that it cannot be undone, and needs admin. This toolkit
+  never removes a printer.
+- Audio (health check, menu 56): lists audio devices and Device
+  Manager problem codes. Default output device and mute are reported
+  as "not read" rather than guessed. Buttons open Sound settings and
+  the official audio troubleshooter (Get Help / Settings). To turn
+  Audio enhancements Off, use Sound settings (this toolkit does not
+  change that setting; there is no tested undo). This toolkit never
+  changes the default audio device, never uninstalls devices, and
+  never restarts Windows Audio or RPC.
+- Bluetooth (health check, menu 57): shows whether a Bluetooth
+  radio is present and any Device Manager problem codes. "no
+  Bluetooth adapter" is not an error. Buttons open Bluetooth
+  settings and the official Bluetooth troubleshooter. This toolkit
+  never unpairs devices and never disables the adapter.
+- Official Network and Internet troubleshooter: a button on the
+  connection check and the wireless network report. Opens Settings
+  (Other troubleshooters) or Get Help. This does not reset the
+  network and does not use MSDT.
+- Optimizations for windowed games (health check, menu 58): on
+  Windows 11, a report-only card that explains Microsoft's setting
+  at Settings > System > Display > Graphics and the Auto HDR rule
+  (Auto HDR keeps windowed optimizations on). The current on/off
+  state is not confirmed here, because Microsoft does not officially
+  document the registry value. A button opens Graphics settings.
+  This toolkit does not change the setting. On Windows 10 the card
+  says "Windows 11 only" and offers no action. The "strong GPU for
+  games" writer never writes the special DirectXUserGlobalSettings
+  value name.
+- Printer, audio and Bluetooth device names, and MAC addresses, are
+  kept out of the shareable summary. "Show raw values" also covers
+  the 2.5 cards.
+
+WHAT'S NEW IN 2.4
+- Memory Diagnostic (health check, menu 51): shows the last official
+  result in Windows' own words. Event Level 1-3 is Attention, Level 4
+  is Information. No result is not reported as fine. Optional:
+  schedule the built-in test for your next restart (off unless you
+  tick it, needs admin). The option says: "Runs on your next restart. You restart yourself."
+  This toolkit never restarts the PC. Undo cancels the schedule if
+  you have not already restarted.
+- SMBv1 (health check, menu 52): reports the SMB server SMBv1
+  setting and the optional Windows features (client and server).
+  Optional: turn SMBv1 off (off unless you tick it, needs admin).
+  The NAS, printer, or scanner warning is shown before a second
+  confirm. Uses Set-SmbServerConfiguration and/or
+  Disable-WindowsOptionalFeature with -NoRestart. If a restart is
+  needed, the toolkit says so and does not restart the PC. Undo
+  turns SMBv1 back on the same way it was turned off. This toolkit
+  never changes SMBv2, SMBv3, or SMB signing.
+- Microsoft Defender quick scan: offered only when Microsoft
+  Defender is the active antivirus and is not in Passive mode. The
+  card reports "scan started", "scan finished", and "threats found"
+  only. It starts Start-MpScan -ScanType QuickScan and does not
+  quarantine or remove anything itself; Defender uses its own
+  defaults.
+- Optimize hard drives (optional, menu 53): off unless you tick it.
+  Runs Windows' own Optimize-Volume -Defrag only on fixed drives
+  whose media type is HDD. SSDs, unknown media types, and removable
+  drives are skipped, and the reason is shown.
+- Wireless network report (health check, menu 54): uses Windows' own
+  "netsh wlan show wlanreport" for the last three days, summarized.
+  Off until you ask; needs admin to make the report. If there is no
+  Wi-Fi adapter, the card says "no Wi-Fi adapter" and is not an
+  error. Network names (SSIDs) and MAC addresses are kept out of the
+  shareable summary. This does not reset the network.
+- Plain or detailed: "Show raw values" also covers the 2.4 cards.
+
+WHAT'S NEW IN 2.3
+- Windows support (health check, menu 48): shows whether Microsoft is
+  still supporting this Windows version, with the official end date
+  and the Microsoft page it came from next to each date. When two
+  official pages disagree by a day, both dates are kept and the card
+  does not guess. Windows 10 consumer Extended Security Updates end
+  on 12 October 2027 (https://www.microsoft.com/en-us/windows/extended-security-updates).
+  Commercial ESU Year 1 ended 13 October 2026, Year 2 ends 12 October
+  2027, Year 3 ends 10 October 2028 (https://learn.microsoft.com/en-us/lifecycle/faq/extended-security-updates).
+  Consumer enrollment is only reported when the usual setting is
+  present; a missing setting is "not confirmed", never "not enrolled".
+  Windows 11 readiness uses the published minimums only, not
+  Microsoft's official CPU list. This check never goes online and
+  never starts an upgrade. When TPM is not present or is not TPM
+  2.0, the card notes that most PCs from about 2016 on have a
+  firmware TPM (AMD fTPM or Intel PTT) that is just turned off in
+  the BIOS/UEFI settings, not missing hardware. Check your PC or
+  motherboard maker's guide. This toolkit never changes BIOS
+  settings and never downloads a TPM tool.
+- Leftover Windows space (health check, menu 49): shows whether a
+  previous Windows installation (Windows.old) is present and its size,
+  and explains reserved storage only (this toolkit never turns it
+  off). "Check reclaimable Windows files" is a read-only admin button
+  (DISM /AnalyzeComponentStore) and is not part of the default health
+  check. Optional: delete Windows.old with Windows' own Disk Cleanup,
+  off unless you tick it, asked twice, exact size shown first. It
+  cannot be undone, and Go back to the previous Windows is lost.
+- Windows Recovery Environment (health check, menu 50): shows whether
+  Recovery is on (reagentc /info when running as admin, otherwise the
+  recovery settings file). Optional: turn it on with reagentc /enable
+  (off unless you choose it). The card shows the before and after
+  /info text. If enable fails, the toolkit explains and stops. It
+  never resizes disks. Undo (reagentc /disable) is offered only if
+  this toolkit turned Recovery on.
+- Plain or detailed: "Show raw values" also covers the 2.3 cards.
+
+WHAT'S NEW IN 2.2
+- Undo centre (Undo button, text menu item 12): every change this
+  toolkit recorded, across all jobs, with what undoing it puts back.
+  Changes that need admin show "Needs admin" instead of an Undo button.
+  Things that cannot be undone (deleted files, uninstalled apps) and
+  things with nothing to undo (cache cleanups, scans) are listed too.
+  Only changes this toolkit recorded are listed.
+- Antivirus report (health check, menu 42): which antivirus Windows
+  Security Center says is on, two antivirus apps at once, Defender's
+  real-time protection, definitions age and last quick scan.
+- Clock check (health check, menu 43), offline: whether "Set time
+  automatically" is on and when Windows last synced the clock (from
+  the System log). Optional, off unless you tick them: "Compare clock
+  with internet time" (asks time.windows.com once, read-only) and
+  "Sync the clock now" (needs admin). Nothing to undo for either.
+- Restart and failed updates (health check, menu 44): why a restart
+  is waiting, and Windows updates that failed in the last 30 days and
+  have not installed since. Microsoft Store app updates that failed
+  (often error 0x80073D02, the app was open) are listed separately as
+  Info. Read-only; it never installs updates.
+- Storage Sense and Downloads (health check, menu 45): warns when
+  Storage Sense is set to delete files in Downloads.
+- USB selective suspend (health check, menu 46): shown as Info.
+  Optional: turn it off while plugged in for the active power plan
+  (off unless you tick it, can be undone). On battery is left alone.
+- Laptop power (health check on laptops only, menu 47): the power
+  mode for plugged in and on battery, and the charge or drain rate in
+  watts only when Windows reports it (that is what goes into the
+  battery, not the charger's rating). Warns when the battery drains
+  while plugged in. Vent and dust advice is labelled "not measured".
+  Nothing is shown on desktops. Read-only.
+- Plain or detailed: the health check is plain by default. Tick "Show
+  raw values" to add the raw readings under the newer cards (antivirus,
+  clock, restarts and updates, Storage Sense, USB power, laptop power).
+  Nothing is saved or changed.
+- Undo centre: changes recorded under another PC name (for example
+  before the PC was renamed) are named, not offered.
+- Undo of startup items: undoing a startup change turns that app or
+  task back on at Windows startup. It is never part of "Undo changes":
+  tick it on its own, read the warning and confirm. Text mode asks for
+  each one separately (default No).
+
+WHAT'S NEW IN 2.1
+- Welcome screen: shown once, with a "Don't show again" box. The flag
+  lives in the Reports folder; if it cannot be saved, the screen shows
+  again (never an error).
+- Shareable summary (button after Check this PC, text menu item 41):
+  plain text with PC name, user names, serials, MAC and IP addresses,
+  network names, drive serials and emails hidden.
+- Non-English Windows: every place that reads Windows' text answers
+  (sleep and wake readings, restore point space, Windows file repair,
+  disk check) now says "not read" for wording it does not know,
+  instead of a wrong answer. Error codes like 0x800f081f are read in
+  any language.
+- OneDrive report: the "estimate" line shows the cap as 200,000 files.
+
+
+WHAT'S NEW IN 2.0
+- OneDrive report (Check this PC > OneDrive, text menu item 36): which
+  of Desktop, Documents and Pictures are in OneDrive, and how much is
+  online-only vs on this PC, from the folder listing only (nothing is
+  opened or downloaded). Says "estimate" when the count hits its cap.
+  Info only when OneDrive is not installed or signed in.
+- Fast Startup: a read-only card for everyone (item 37), plus an
+  optional, unticked "Turn off Fast Startup" (admin) whose Undo puts
+  back the exact old value. It never fights "Turn off hibernation".
+- Controlled Folder Access blocks (item 38): recent blocked apps and
+  folders, with a button to Windows Security. Shown only when it is on
+  or something was blocked; never changed.
+- Disk check (item 39): the dirty flag (Windows' own volume data,
+  needs admin), Windows' volume health and NTFS errors from the
+  System log, plus an optional, unticked "Scan drives
+  for file system errors" (Repair-Volume -Scan only, admin).
+- Restore points (item 40): System Protection, the latest restore
+  point and its space, plus an optional, unticked "Turn on restore
+  points" (admin, about a 5% limit) that can be undone. The job's own
+  restore point now warns clearly when protection is off (it no longer
+  turns it on by itself) and respects Windows' one-per-24-hours limit.
+- Boot time trend: if Windows' startup log does not have the fields
+  the toolkit expects, the card says "Not checked" instead of showing
+  wrong numbers.
+
+
+WHAT'S NEW IN 1.10
+- Sleep and battery (Check this PC > Sleep and battery, text menu item
+  34): what woke the PC last, wake timers, devices that can wake it
+  (with plain advice like "your mouse can wake the PC"), what keeps it
+  awake (needs admin), and battery wear and charge cycles on laptops.
+  Read-only; buttons open Device Manager or power settings.
+- Boot time trend (Check this PC > Boot time trend, text menu item
+  35): the latest, typical (median) and trend of startup times over 30
+  days, and what slowed startup most, with the delay. Says "Not
+  checked" when the log needs admin or is empty. Notes Fast Startup.
+- Crash finder: counts now match the real mix ("2 app freezes", "3 app
+  crashes", "2 app crashes and 1 freeze"). A graphics driver event with
+  no full reset from Windows (for example NVIDIA's event 153 alone) is
+  now a note ("The NVIDIA driver logged a reset") and no longer counts
+  as a GPU driver reset; Display event 4101 is the real reset. Store
+  apps like the EA app are marked "(game launcher)", not "(game)".
+- Storage health: without admin rights, a drive Windows calls Healthy
+  is now "Good (basic check)" (on the card's badge, the text menu and
+  the report), with the wear and error counters marked Needs admin,
+  instead of "Not checked".
+- The battery report is now read from a temporary file and deleted.
+
+
+WHAT'S NEW IN 1.9
+- Crash finder (Check this PC > Crashes and freezes, text menu item
+  32): the last 14 days of app crashes and freezes, blue screens with
+  the stop code in plain words, sudden power cuts, GPU driver resets
+  and hardware errors, grouped by app and the file it failed in, with
+  counts and the last date. Read-only. Says "Not checked" when the
+  logs or Reliability Monitor data can't be read.
+- Storage health (Check this PC > Storage health, text menu item 33):
+  drive status, wear, temperature and uncorrected errors. Says "Not
+  checked" with the reason when Windows doesn't show the counters
+  (needs admin, USB or RAID). Only says "may be failing" when Windows
+  or the numbers clearly say so; borderline gets "Worth a look" and
+  back-up advice. Read-only.
+- Connection check: the name lookup is timed twice (first and repeat)
+  and judged on the repeat, so start-up time no longer makes a normal
+  lookup look slow. Over 150 ms on the repeat is called slow.
+- Page file card: cleaner wording ("2.25 GB on drive C, with 32.00 GB of
+  memory").
+
+
+WHAT'S NEW IN 1.8
+- Connection check (Check this PC > Connection, text menu item 28):
+  pings the router and the internet, shows delay, jitter, lost pings
+  and the DNS lookup time, notes Wi-Fi or cable, and says in plain
+  words where any delay starts. Read-only.
+- Repair Windows system files (optional, off unless ticked, needs
+  admin): DISM /RestoreHealth then sfc /scannow, 10 to 30+ minutes,
+  output saved to Reports and summed up in plain words. A quick
+  read-only check (DISM /CheckHealth) is on the "Windows system files"
+  card and in text menu item 29.
+- Turn off mouse acceleration (optional, off unless ticked, per user,
+  can be undone), plus a read-only card in Gaming boost and text menu
+  item 30.
+- Page file check (read-only, advice only): Check this PC card and text
+  menu item 31.
+
+
+WHAT'S NEW IN 1.7
+- New "Old app data" list (in Uninstall apps, on the "Where the space
+  goes" card, and text menu item 27): folders left by apps removed
+  long ago, 50 MB or more and unused for 90 days or more. Nothing is
+  ticked for you, folders go to the Recycle Bin only, and Program Files
+  folders are list only. Folders only an administrator can delete are
+  marked "Needs admin" unless the toolkit runs as administrator. See
+  OLD APP DATA above.
+
+
+WHAT'S NEW IN 1.5
+- New "Uninstall apps" button (and text menu item 23): installed
+  desktop and Store apps, biggest first, with search and filters.
+  Nothing is ticked for you, and you confirm the list first.
+- Runs each app's own uninstaller one at a time, with "Skip this app"
+  and a 10-minute limit per app. Game launchers, anti-cheat, Edge and
+  WebView2, drivers, runtimes, Windows parts, Minecraft and Python are
+  protected.
+- Optional leftover cleanup after each uninstall (folders and registry
+  keys, only clear matches ticked). Registry leftovers are saved to a
+  .reg file so Undo can restore them.
+- A list of removed apps with reinstall links, and a "Removed apps"
+  section in the before/after report.
+- Store apps show their real names and publishers.
+- Riot games without a Windows uninstall entry (for example Legends of
+  Runeterra) are listed and removed through the Riot Client. League of
+  Legends, TFT and the Riot Client itself are never touched: a check
+  right before each uninstall refuses them even if the tables are edited.
+- "Orphaned folder" rows: game folders a launcher no longer tracks
+  (Riot and Epic), deleted directly when chosen, with strict guards.
+
+
+WHAT'S NEW IN 1.4.1
+- Space report (list only): biggest folders and installed games, with
+  protected items marked. No uninstall or delete buttons.
+- Optional "Turn off hibernation" (off unless ticked, undo = powercfg
+  /h on), with the hiberfil.sys size in the report.
+- Optional "Remove Chrome's on-device AI model" (off unless ticked,
+  policy undo), with the model size in the report.
+- Device check explains known harmless entries (Synthetic Gamepad,
+  error 28).
+- Admin-only notes for large restore-point storage and graphics driver
+  installer leftovers (notes only).
+- Undo.cmd can now also undo the network adapter power-saving tweak.
+- The hibernation file size is read correctly without admin rights,
+  and hibernation counts as on when Windows has no HibernateEnabled
+  setting but hiberfil.sys exists.

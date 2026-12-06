@@ -1,0 +1,4 @@
+# Batch files need Windows line endings to be safe in cmd.exe
+*.cmd text eol=crlf
+# Screenshots are binary
+*.png binary

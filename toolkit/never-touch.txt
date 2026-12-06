@@ -1,0 +1,29 @@
+# PC Tune-up Toolkit - never-touch list
+# One item per line. Lines that start with # are ignored.
+#
+# Built-in defaults already protect, on any Windows PC:
+#   - game launcher folders (Steam, Epic, Riot, Battle.net, EA, Ubisoft,
+#     GOG, Xbox, BsgLauncher) and game saves/worlds (including .minecraft)
+#   - wallpaper files, including the wallpaper in use on this PC
+#   - Edge WebView2
+#   - drivers, runtimes and security software
+# At startup, game launchers and chat apps are only offered with an
+# "ask the owner first" note. Add "startup only: <name>" below to keep
+# one on at startup (that line protects nothing else).
+#
+# Add your own names or path fragments here if you want this copy of the
+# toolkit to never turn them off at startup, delete them, uninstall them,
+# or suggest them as a fix or removal. Use "startup:" in front of an item
+# that must also never be turned off at startup.
+#
+# This file can use UTF-8 and paths with spaces. Examples (remove the #):
+# C:\Tools\My Bot
+# startup: MyWatchdog
+# startup only: Steam
+#
+# You can also use a never-touch.json file in this same folder:
+#   { "paths": ["C:\\Tools\\My Bot"], "startup": ["MyWatchdog"],
+#     "startupOnly": ["Steam"] }
+#
+# If this file is broken (for example bad JSON), the toolkit changes
+# nothing until it is fixed. Undo still works.

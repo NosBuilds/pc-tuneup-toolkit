@@ -1,0 +1,38 @@
+# Output the toolkit writes next to the app when it runs
+toolkit/Reports/
+toolkit/Prefs/
+Reports/
+Prefs/
+
+# Local never-touch list as JSON (the shipped never-touch.txt is a commented example)
+toolkit/never-touch.json
+
+# Logs and test output
+*.log
+test-output/
+TestResults/
+
+# Backups and editor leftovers
+*.bak
+*.old
+*.orig
+*.tmp
+*~
+*.swp
+
+# Build output and packages (the launcher .exe is built locally, see src/launcher/BUILD.md)
+bin/
+obj/
+out/
+dist/
+build/
+*.exe
+*.pdb
+*.zip
+*.lnk
+
+# OS junk
+.DS_Store
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
