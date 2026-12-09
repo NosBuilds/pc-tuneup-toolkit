@@ -264,7 +264,7 @@ $script:WindowXaml = @'
         </Border>
         <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
           <TextBlock Text="PC Tune-up Toolkit" FontWeight="Bold" FontSize="15"/>
-          <TextBlock x:Name="VerText" Text="v3.9.0" Foreground="#8A8F9C" Margin="8,1,0,0" VerticalAlignment="Center"/>
+          <TextBlock x:Name="VerText" Text="v3.9.1" Foreground="#8A8F9C" Margin="8,1,0,0" VerticalAlignment="Center"/>
           <TextBlock Text="by NosBuilds" Foreground="#8A8F9C" Margin="8,1,0,0" VerticalAlignment="Center"/>
         </StackPanel>
         <Border Style="{StaticResource Chip}" VerticalAlignment="Center">
@@ -319,6 +319,11 @@ $script:WindowXaml = @'
                 </StackPanel>
               </StackPanel>
             </Button>
+            <StackPanel x:Name="SimplePreview" Margin="0,10,0,0" MaxWidth="640" HorizontalAlignment="Left">
+              <TextBlock x:Name="SimplePreviewHead" FontWeight="Bold" FontSize="15" Margin="0,0,0,6"/>
+              <StackPanel x:Name="SimplePreviewList"/>
+              <TextBlock x:Name="SimplePreviewNote" Style="{StaticResource Lead}" FontSize="12.5" TextWrapping="Wrap" Margin="0,8,0,0"/>
+            </StackPanel>
             <TextBlock x:Name="SimpleLoading" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
             <StackPanel x:Name="SimpleResults" Visibility="Collapsed">
               <TextBlock x:Name="SimpleNeedsHead" FontWeight="Bold" FontSize="16" Margin="0,4,0,10"/>
@@ -558,7 +563,7 @@ $script:WindowXaml = @'
             </DockPanel>
           </Border>
           <TextBlock x:Name="DoneFolder" Foreground="#8A8F9C" FontSize="12" Margin="0,10,0,0" TextWrapping="Wrap"/>
-          <CheckBox x:Name="DoneCopyDesktop" Margin="0,14,0,0" IsChecked="True">
+          <CheckBox x:Name="DoneCopyDesktop" Margin="0,14,0,0">
             <TextBlock Text="Copy the visit report to the Desktop (so you keep a copy if this ran from a USB stick)" TextWrapping="Wrap"/>
           </CheckBox>
           <TextBlock x:Name="DoneCopyResult" Foreground="#1A7F37" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
@@ -749,7 +754,37 @@ function Show-SimpleLimitedNote {
         if ($btn) { $btn.Visibility = 'Collapsed' }
     }
 }
+# 3.9.0-public: the list of what Check my PC looks at, shown before a check (a list only, nothing to tick).
+function Set-SimplePreviewVisible([bool]$On) {
+    try {
+        $pv = N 'SimplePreview'
+        if (-not $pv) { return }
+        if ($On) {
+            $head = N 'SimplePreviewHead'; if ($head) { $head.Text = [string]$global:TK.SimpleCheckPreviewHead }
+            $note = N 'SimplePreviewNote'; if ($note) { $note.Text = [string]$global:TK.SimpleCheckPreviewNote }
+            $list = N 'SimplePreviewList'
+            if ($list) {
+                $list.Children.Clear()
+                # No colour is set here: the text uses the window's own colour, so light, dark and high contrast
+                # themes all apply to it.
+                foreach ($it in @(Get-SimpleCheckPreview)) {
+                    $tb = New-Object System.Windows.Controls.TextBlock
+                    $tb.Tag = 'preview'
+                    $tb.Text = ([string][char]0x2022 + '  ' + [string]$it.Text)
+                    $tb.TextWrapping = 'Wrap'
+                    $tb.FontSize = 13
+                    $tb.Margin = '0,1,0,1'
+                    [void]$list.Children.Add($tb)
+                }
+            }
+            $pv.Visibility = 'Visible'
+        } else {
+            $pv.Visibility = 'Collapsed'
+        }
+    } catch { }
+}
 function Show-SimpleIdle {
+    Set-SimplePreviewVisible $true
     try {
         (N 'SimpleTitle').Text = 'Check this PC'
         $chip = N 'SimpleChip'
@@ -762,6 +797,7 @@ function Show-SimpleIdle {
     } catch { }
 }
 function Show-SimpleLoadingState {
+    Set-SimplePreviewVisible $false
     try {
         (N 'SimpleTitle').Text = 'Checking this PC...'
         $chip = N 'SimpleChip'
@@ -979,12 +1015,12 @@ function Add-TroubleshooterGroup($HostPanel, $Cards) {
     $grid.Visibility = $(if ($open) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed })
     $btn.Tag = [pscustomobject]@{ Grid = $grid; Cards = $list }
     $btn.Add_Click({
-        param($sender, $e)
-        $st = $sender.Tag
+        param($clicked, $e)
+        $st = $clicked.Tag
         $nowOpen = ($st.Grid.Visibility -ne [System.Windows.Visibility]::Visible)
         $st.Grid.Visibility = $(if ($nowOpen) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed })
-        $sender.Content = Get-TroubleshooterGroupLabel $st.Cards $nowOpen
-        try { Set-ControlAccessibleName $sender ([string]$sender.Content) } catch { }
+        $clicked.Content = Get-TroubleshooterGroupLabel $st.Cards $nowOpen
+        try { Set-ControlAccessibleName $clicked ([string]$clicked.Content) } catch { }
     })
     try { Set-ControlAccessibleName $btn ([string]$btn.Content) } catch { }
     [void]$HostPanel.Children.Add($btn)
@@ -2886,6 +2922,7 @@ function Show-SimpleResult($Models) {
     $title = N 'SimpleTitle'
     $chip = N 'SimpleChip'
     if ($load) { $load.Visibility = 'Collapsed' }
+    Set-SimplePreviewVisible ($null -eq $Models)
     if ($null -eq $Models) {
         if ($title) { $title.Text = 'Could not check this PC' }
         if ($results) { $results.Visibility = 'Collapsed' }
@@ -4834,6 +4871,7 @@ function Show-FirstRunNotes {
 }
 try { Show-FirstRunNotes } catch { }
 try { [void](Show-RepairDriveBanner) } catch { }
+try { Set-SimplePreviewVisible $true } catch { }
 try { Show-LastUiTab } catch { Show-View 'ViewSimple' }
 try {
     (N 'TextSizeBox').Add_Click({
@@ -4884,7 +4922,7 @@ try { Apply-UiTextScale } catch { }
 try { Apply-UiTheme } catch { }
 try {
     $hcHandler = [System.ComponentModel.PropertyChangedEventHandler]{
-        param($sender, $e)
+        param($changedBy, $e)
         if ($e.PropertyName -eq 'HighContrast') { try { Apply-UiTheme } catch { } }
     }
     [System.Windows.SystemParameters]::add_StaticPropertyChanged($hcHandler)
@@ -5112,7 +5150,16 @@ if ($SelfTest) {
             if ([string](N 'ViewSimple').Visibility -ne 'Visible') { throw 'Simple view did not become visible' }
             if ([string](N 'SimpleCheckBtn').Visibility -ne 'Visible') { throw 'Check my PC should be visible before a scan' }
             if ([string](N 'SimpleResults').Visibility -eq 'Visible') { throw 'Simple results should be hidden before a scan' }
+            # 3.9.0-public: the preview of what Check my PC looks at (a list only, nothing to tick).
+            if ([string](N 'SimplePreview').Visibility -ne 'Visible') { throw 'The Check my PC preview list should be visible before a scan' }
+            $pvRows = @((N 'SimplePreviewList').Children | Where-Object { [string]$_.Tag -eq 'preview' })
+            if ($pvRows.Count -ne @(Get-SimpleCheckPreview).Count -or $pvRows.Count -lt 1) { throw ('Preview list has ' + $pvRows.Count + ' rows, expected ' + @(Get-SimpleCheckPreview).Count) }
+            if ([string](N 'SimplePreviewHead').Text -ne [string]$global:TK.SimpleCheckPreviewHead) { throw 'Preview heading is missing' }
+            $pvKids = @((N 'SimplePreview').Children) + @((N 'SimplePreviewList').Children)
+            if (@($pvKids | Where-Object { -not ($_ -is [System.Windows.Controls.TextBlock] -or $_ -is [System.Windows.Controls.StackPanel]) }).Count -ne 0) { throw 'The preview list must hold text only (no tick boxes or buttons)' }
             Save-Render $root (Join-Path $SelfTestOut '60-simple-before.png') 1040 900
+            Show-SimpleLoadingState
+            if ([string](N 'SimplePreview').Visibility -ne 'Collapsed') { throw 'The preview list should hide while the check runs' }
             $built = Get-HealthCheckCards $hs
             $sp = Split-SimpleHealthCards $built.Cards
             $ck = Get-SimpleCheckupSplit $built.Cards
@@ -5140,6 +5187,7 @@ if ($SelfTest) {
             if ([string](N 'SimpleShare').Content -ne 'Share summary') { throw 'Share summary link is missing' }
             if ([string](N 'SimpleShare').Visibility -ne 'Visible') { throw 'Share summary should be visible after a scan' }
             if ([string](N 'SimpleCheckBtn').Visibility -eq 'Visible') { throw 'The big Check my PC button should hide after a scan' }
+            if ([string](N 'SimplePreview').Visibility -ne 'Collapsed') { throw 'The preview list should hide once the grouped results show' }
             Save-Render $root (Join-Path $SelfTestOut '61-simple-after.png') 1040 1400
             if (@($sp.Good).Count -gt 0) {
                 Toggle-SimpleGroup 'good'

@@ -32,7 +32,7 @@ function Invoke-AfterReport {
     New-SnapshotReport 'after'
     $out = New-ComparisonReport
     Write-FreeSpaceSummary
-    if ($out -and (Read-YesNo 'Copy the before/after report to the Desktop?' $true)) {
+    if ($out -and (Read-YesNo 'Copy the before/after report to the Desktop?' $false)) {
         try {
             $dest = Copy-ReportToDesktop $out 'before and after'
             Write-Good ('Copied to ' + $dest)

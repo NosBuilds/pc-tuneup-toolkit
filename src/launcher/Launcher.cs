@@ -13,9 +13,9 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("NosBuilds")]
 [assembly: AssemblyProduct("PC Tune-up Toolkit")]
 [assembly: AssemblyCopyright("\u00A9 2026 NosBuilds")]
-[assembly: AssemblyVersion("3.9.0.0")]
-[assembly: AssemblyFileVersion("3.9.0.0")]
-[assembly: AssemblyInformationalVersion("3.9.0.0")]
+[assembly: AssemblyVersion("3.9.1.0")]
+[assembly: AssemblyFileVersion("3.9.1.0")]
+[assembly: AssemblyInformationalVersion("3.9.1.0")]
 
 namespace NosBuilds
 {

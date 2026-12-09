@@ -1,4 +1,12 @@
 # Batch files need Windows line endings to be safe in cmd.exe
 *.cmd text eol=crlf
+# Everything else the suite and the release build read is checked out with LF, also on Windows
+# (a Windows checkout would otherwise turn the files to CRLF and change what the tests compare)
+*.ps1 text eol=lf
+*.txt text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.sh text eol=lf
+*.cs text eol=lf
 # Screenshots are binary
 *.png binary

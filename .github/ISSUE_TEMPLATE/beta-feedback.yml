@@ -1,0 +1,62 @@
+name: Beta feedback
+description: You tried Check my PC, one fix and one undo. Tell us how it went.
+labels: [beta-feedback]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing. The beta flow is: **Simple tab > Check my PC**, tick **one** fix > **Fix ticked items**,
+        then undo it (**Advanced > Undo changes**, or `Undo.cmd`). Please attach the **shareable summary**
+        (*Share summary* after the check), not a visit report, and read it before you post it.
+  - type: dropdown
+    id: who
+    attributes:
+      label: Who are you testing as?
+      options: [Home user, Solo repair tech, Other]
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows version
+      options: [Windows 11, Windows 10, Other / not sure]
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: Check my PC
+      description: Was the result clear? Anything confusing, wrong, or worrying?
+    validations:
+      required: true
+  - type: input
+    id: fix
+    attributes:
+      label: Which fix did you try?
+      placeholder: e.g. Turn off a startup app
+    validations:
+      required: true
+  - type: textarea
+    id: fixresult
+    attributes:
+      label: Did the fix and the undo work?
+      description: Did the app say what would change and whether it can be undone? Did the undo put it back?
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Shareable summary
+      description: Paste the text from Share summary, after reading it.
+      render: text
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else?
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: I checked that nothing above shows private details (names, files, addresses).
+          required: true

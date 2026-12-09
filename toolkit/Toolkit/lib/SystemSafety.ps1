@@ -181,7 +181,7 @@ function Group-CfaBlocks($Events) {
         $f = Get-ParentPath ([string]$e.Path)
         if ($f -and $o.Folders -notcontains $f) { $o.Folders += $f }
     }
-    return @($g.Values | Sort-Object @{ Expression = { $_.Times }; Descending = $true })
+    return @($g.Values | Sort-Object @{ Expression = { $_.Times }; Descending = $true }, @{ Expression = { $_.Name }; Descending = $false })
 }
 
 function Get-CfaVerdict($Scan) {

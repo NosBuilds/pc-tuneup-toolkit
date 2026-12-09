@@ -197,7 +197,7 @@ function Get-TopProcesses {
     $procs = @(Get-Process -ErrorAction SilentlyContinue)
     $ram = $procs | Group-Object Name | ForEach-Object {
         [pscustomobject]@{ Name = $_.Name; Count = $_.Count; MB = [math]::Round((($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB), 0) }
-    } | Sort-Object MB -Descending | Select-Object -First 8
+    } | Sort-Object @{ Expression = { $_.MB }; Descending = $true }, @{ Expression = { $_.Name }; Descending = $false } | Select-Object -First 8
 
     # CPU: CPU-time used during a 2 second window, as % of the whole CPU.
     $cores = [Environment]::ProcessorCount
@@ -214,7 +214,7 @@ function Get-TopProcesses {
     }
     $cpu = $byName.GetEnumerator() | ForEach-Object {
         [pscustomobject]@{ Name = $_.Key; Pct = [math]::Round(($_.Value / $elapsed / $cores * 100), 1) }
-    } | Where-Object { $_.Pct -gt 0 } | Sort-Object Pct -Descending | Select-Object -First 8
+    } | Where-Object { $_.Pct -gt 0 } | Sort-Object @{ Expression = { $_.Pct }; Descending = $true }, @{ Expression = { $_.Name }; Descending = $false } | Select-Object -First 8
 
     return [pscustomobject]@{ Ram = @($ram); Cpu = @($cpu) }
 }
@@ -519,7 +519,8 @@ function Get-Snapshot([string]$Stage, [bool]$CheckUpdates, [string]$WorkDir, [sw
         $bench = Invoke-Safe { Invoke-RoughBenchmark } ([pscustomobject]@{ CpuMBps = $null; DiskWriteMBps = $null; SmallFilesPerSec = $null; Note = 'Speed check failed.' }) 'Speed check'
     }
     Write-Info 'Checking for unexpected remote-access apps and browser hijacks...'
-    $sketchy = @(Invoke-Safe { Get-SketchyFindings $browsersFull } @() 'Anything sketchy')
+    # Not Invoke-Safe: it would turn a failure into an empty list, which reads as clean.
+    $sketchy = @(Get-SketchyFindingsSafe $browsersFull)
     Write-Info 'Reading recent crashes and problem devices...'
     $reliability = Invoke-Safe { Get-ReliabilityInfo } $null 'Recent crashes'
     $devices = Invoke-Safe { Get-ProblemDevices } $null 'Devices'
@@ -1092,12 +1093,25 @@ function ConvertTo-SnapshotHtml($S, $Secrets = $null, [switch]$Share) {
 
     if (@($S.Sketchy).Count -gt 0 -or ($null -ne $S.PSObject.Properties['Sketchy'])) {
         [void]$b.Append('<h2>Anything sketchy?</h2>')
-        if (@($S.Sketchy).Count -eq 0) { [void]$b.Append('<p>No unexpected remote-access apps, browser hijacks or flagged extensions were found.</p>') }
-        else {
+        # 3.9.1: parts that could not run have their own heading and are never counted as "clean".
+        $skAll = @($S.Sketchy | Where-Object { $_ })
+        $skNot = @($skAll | Where-Object { [string]$_.Kind -eq 'notchecked' })
+        $skFind = @($skAll | Where-Object { [string]$_.Kind -ne 'notchecked' })
+        if ($skFind.Count -eq 0 -and $skNot.Count -eq 0) { [void]$b.Append('<p>No unexpected remote-access apps, browser hijacks or flagged extensions were found.</p>') }
+        if ($skFind.Count -gt 0) {
             $rows = @()
-            foreach ($f in @($S.Sketchy)) { $rows += ,@($f.Title, $f.Detail) }
+            foreach ($f in $skFind) { $rows += ,@($f.Title, $f.Detail) }
             [void]$b.Append((Get-HtmlTable @('What', 'Why it is worth a look') $rows))
             [void]$b.Append('<p class="note">This is a report only. Nothing was removed or turned off. Remote-access apps and unusual browser settings are often legitimate, and also show up in support scams.</p>')
+        }
+        if ($skNot.Count -gt 0) {
+            [void]$b.Append('<h3>Could not be checked</h3>')
+            $rows = @()
+            foreach ($f in $skNot) { $rows += ,@((([string]$f.Title) -replace ' \(could not be checked\)$', ''), $f.Detail) }
+            [void]$b.Append((Get-HtmlTable @('What', 'Why it could not be checked') $rows))
+            $lead = 'This is not a clean result: '
+            if ($skFind.Count -eq 0) { $lead += 'nothing worth a look was found in the parts that ran, but ' }
+            [void]$b.Append('<p class="note">' + $lead + 'not every part of this check could run, so the toolkit cannot say these areas are clean.</p>')
         }
     }
     if ($S.Reliability) {
@@ -1919,7 +1933,7 @@ function Get-WakeDeviceSummary($Items) {
     foreach ($x in $names) { $cnt[(Get-WakeDeviceKind $x)]++ }
     $word = @{ mouse = @('mouse', 'mice'); keyboard = @('keyboard', 'keyboards'); network = @('network adapter', 'network adapters'); controller = @('game controller', 'game controllers'); usb = @('USB device', 'USB devices'); other = @('other device', 'other devices') }
     $nm = { param($k, $c) $(if ($c -eq 1) { $word[$k][0] } else { $word[$k][1] }) }
-    $known = @($cnt.Keys | Where-Object { $_ -ne 'other' -and $cnt[$_] -gt 0 } | Sort-Object { - $cnt[$_] })
+    $known = @($cnt.Keys | Where-Object { $_ -ne 'other' -and $cnt[$_] -gt 0 } | Sort-Object @{ Expression = { $cnt[$_] }; Descending = $true }, @{ Expression = { [string]$_ }; Descending = $false })
     $head = (Format-Count $n 'device') + ' can wake the PC'
     if ($cnt['other'] -eq $n) { return ($head + ' (what kind is not clear from the device names).') }
     if ($cnt['other'] * 2 -ge $n) { return ($head + ' (what kind is not clear for most of them from the device names).') }

@@ -341,12 +341,20 @@ function Get-HealthSummary($S) {
 
     # Anything sketchy? (only if the snapshot included a Sketchy list)
     if ($null -ne $S.PSObject.Properties['Sketchy']) {
-        $findings = @($S.Sketchy)
-        if ($findings.Count -eq 0) { $rows += New-HealthRow 'Anything sketchy?' 'Good' 'No unexpected remote-access apps, browser hijacks or flagged extensions were found.' }
+        # 3.9.0-public: parts that could not run are listed, never counted as clean.
+        $all = @($S.Sketchy | Where-Object { $_ })
+        $notChecked = @($all | Where-Object { [string]$_.Kind -eq 'notchecked' })
+        $findings = @($all | Where-Object { [string]$_.Kind -ne 'notchecked' })
+        $ncText = ''
+        if ($notChecked.Count -gt 0) { $ncText = ' Could not check: ' + ((@($notChecked | ForEach-Object { ([string]$_.Title) -replace ' \(could not be checked\)$', '' }) -join '; ') + '.') }
+        if ($findings.Count -eq 0 -and $notChecked.Count -eq 0) { $rows += New-HealthRow 'Anything sketchy?' 'Good' 'No unexpected remote-access apps, browser hijacks or flagged extensions were found.' }
+        elseif ($findings.Count -eq 0) {
+            $rows += New-HealthRow 'Anything sketchy?' 'Unknown' ('Nothing worth a look was found in the parts that ran, but not every part could run, so this is not a clean result.' + $ncText)
+        }
         else {
             $n = $findings.Count
             $word = 'thing'; if ($n -ne 1) { $word = 'things' }
-            $detail = ([string]$n + ' ' + $word + ' worth a look: ' + ((@($findings | ForEach-Object { $_.Title }) -join '; ') + '.'))
+            $detail = ([string]$n + ' ' + $word + ' worth a look: ' + ((@($findings | ForEach-Object { $_.Title }) -join '; ') + '.')) + $ncText
             $rows += New-HealthRow 'Anything sketchy?' 'Look' $detail
         }
     }
@@ -438,16 +446,16 @@ function Get-RowLabel($R) { if ($R -and $null -ne $R.PSObject.Properties['Label'
 $global:TK.BootPerfLog = 'Microsoft-Windows-Diagnostics-Performance/Operational'
 
 # Event -> plain object: Id, TimeCreated, Data (name -> value from EventData).
-function ConvertFrom-BootPerfEvent($Event) {
+function ConvertFrom-BootPerfEvent($LogEvent) {
     $data = @{}
-    if ($null -ne $Event.PSObject.Properties['Data'] -and $Event.Data -is [hashtable]) { $data = $Event.Data }
+    if ($null -ne $LogEvent.PSObject.Properties['Data'] -and $LogEvent.Data -is [hashtable]) { $data = $LogEvent.Data }
     else {
         try {
-            [xml]$x = $Event.ToXml()
+            [xml]$x = $LogEvent.ToXml()
             foreach ($d in @($x.Event.EventData.Data)) { if ($d -and $d.Name) { $data[[string]$d.Name] = [string]$d.'#text' } }
         } catch { }
     }
-    return [pscustomobject]@{ Id = [int]$Event.Id; TimeCreated = $Event.TimeCreated; Data = $data }
+    return [pscustomobject]@{ Id = [int]$LogEvent.Id; TimeCreated = $LogEvent.TimeCreated; Data = $data }
 }
 
 # Returns @{ Status; Message; Events }. Status: OK | NeedsAdmin | Unavailable.

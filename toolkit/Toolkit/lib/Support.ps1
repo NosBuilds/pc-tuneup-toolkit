@@ -1246,7 +1246,7 @@ function Get-DiskErrorVerdict($Scan) {
     $ev = @($Scan.Events)
     if ($ev.Count -eq 0) { return [pscustomobject]@{ Level = 'Good'; Text = ('No drive errors in the Windows System log in the last ' + [string]$Scan.Days + ' days.'); Sub = $sub } }
     $parts = @()
-    foreach ($g in @($ev | Group-Object Id | Sort-Object Count -Descending)) { $parts += ([string]$g.Count + ' x ' + (Get-DiskErrorEventMeaning ([int]$g.Name)) + ' (event ' + [string]$g.Name + ')') }
+    foreach ($g in @($ev | Group-Object Id | Sort-Object @{ Expression = { $_.Count }; Descending = $true }, @{ Expression = { [int]$_.Name }; Descending = $false })) { $parts += ([string]$g.Count + ' x ' + (Get-DiskErrorEventMeaning ([int]$g.Name)) + ' (event ' + [string]$g.Name + ')') }
     $last = [string](@($ev | Sort-Object Time -Descending)[0].Time)
     $serious = @($ev | Where-Object { $_.Id -in @(7, 11, 51) }).Count
     $level = 'Look'

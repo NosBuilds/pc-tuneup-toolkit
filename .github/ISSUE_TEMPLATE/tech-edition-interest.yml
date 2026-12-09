@@ -1,0 +1,16 @@
+name: Tech edition interest
+description: You would use a future paid edition for repair techs. Nothing is for sale yet.
+labels: [tech-edition]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A paid tech edition (branded visit reports, batch or USB tooling) is only being considered. There is nothing
+        to buy, and no free feature will be locked for it. This issue is just to hear what you would need.
+  - type: textarea
+    id: need
+    attributes:
+      label: What would you use it for?
+      description: Roughly how many PCs a month, and which features matter most (branded reports, batch/USB, other).
+    validations:
+      required: true

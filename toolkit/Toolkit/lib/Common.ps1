@@ -6,7 +6,7 @@
 # =====================================================================
 
 $global:TK = @{
-    Version     = '3.9.0'
+    Version     = '3.9.1'
     NotReadLanguage = 'Windows answered in a wording this toolkit does not read, so nothing is guessed'
     Root        = $null   # USB root (folder that holds Start.cmd)
     Reports     = $null   # <USB>\Reports
@@ -2075,8 +2075,8 @@ function Get-ToolkitLaunchPath([string]$Root = '') {
     } else {
         $ps = 'powershell'
     }
-    $args = '-NoProfile -STA -ExecutionPolicy Bypass -File "' + $gui + '"'
-    return [pscustomobject]@{ Kind = 'gui'; Path = $ps; Arguments = $args }
+    $psArgs = '-NoProfile -STA -ExecutionPolicy Bypass -File "' + $gui + '"'
+    return [pscustomobject]@{ Kind = 'gui'; Path = $ps; Arguments = $psArgs }
 }
 
 # Starts one official RunAs prompt. Does not loop. Returns a result object.
@@ -2501,6 +2501,27 @@ function Get-HealthScanStepDefs {
         [pscustomobject]@{ Label = 'Finishing the check'; Match = 'Finished the check|Writing the report|Saving the report' }
     )
 }
+
+# 3.9.0-public: what the Simple tab's Check my PC looks at, shown before it runs. Each line names the scan
+# step it belongs to (Get-HealthScanStepDefs), so the list follows the real quick check (Get-Snapshot -Lite:
+# no online update search, no extra-app list, no speed test). It is a list only: nothing to tick here.
+function Get-SimpleCheckPreview {
+    return @(
+        [pscustomobject]@{ Step = 'Checking system info'; Text = 'Windows version, processor, memory and time since the last restart' },
+        [pscustomobject]@{ Step = 'Checking drives'; Text = 'Drives: free space and drive health' },
+        [pscustomobject]@{ Step = 'Checking startup apps'; Text = 'Apps that start with Windows' },
+        [pscustomobject]@{ Step = 'Measuring temp files'; Text = 'Temp files and browser caches (sizes only)' },
+        [pscustomobject]@{ Step = 'Checking browsers'; Text = 'Browsers: extensions, homepage and search settings' },
+        [pscustomobject]@{ Step = 'Checking security'; Text = 'Antivirus, real-time protection and firewall' },
+        [pscustomobject]@{ Step = 'Checking battery'; Text = 'Battery, sleep and wake' },
+        [pscustomobject]@{ Step = 'Checking apps'; Text = 'Unexpected remote-access apps and browser hijacks' },
+        [pscustomobject]@{ Step = 'Checking crashes and devices'; Text = 'Recent crashes and freezes, problem devices, printers, audio and Bluetooth, and device encryption status (never the key)' },
+        [pscustomobject]@{ Step = 'Measuring disk space'; Text = 'Where the disk space goes (a list only)' },
+        [pscustomobject]@{ Step = 'Checking Windows settings'; Text = 'Windows settings such as Fast Startup, restore points, OneDrive folders, File History and support dates' }
+    )
+}
+$global:TK.SimpleCheckPreviewHead = 'What Check my PC looks at'
+$global:TK.SimpleCheckPreviewNote = 'It only reads. Nothing is changed or uploaded, and it does not go online to look for updates.'
 
 function Format-HealthScanProgress([int]$Index, [int]$Total, [string]$Label) {
     $lab = ([string]$Label).Trim().TrimEnd('.')

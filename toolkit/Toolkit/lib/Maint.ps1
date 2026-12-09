@@ -49,17 +49,17 @@ function Save-UndoEntryUpdate($Entry) {
 # ---------------------------------------------------------------------
 #  Memory Diagnostic
 # ---------------------------------------------------------------------
-function ConvertFrom-MemDiagEvent($Event) {
-    if (-not $Event) { return $null }
+function ConvertFrom-MemDiagEvent($LogEvent) {
+    if (-not $LogEvent) { return $null }
     $msg = ''
-    try { $msg = [string]$Event.Message } catch { $msg = '' }
+    try { $msg = [string]$LogEvent.Message } catch { $msg = '' }
     $msg = $msg.Trim()
     $levelNum = $null
-    try { $levelNum = [int]$Event.Level } catch { }
+    try { $levelNum = [int]$LogEvent.Level } catch { }
     $when = $null
-    try { $when = [datetime]$Event.TimeCreated } catch { }
+    try { $when = [datetime]$LogEvent.TimeCreated } catch { }
     $id = $null
-    try { $id = [int]$Event.Id } catch { }
+    try { $id = [int]$LogEvent.Id } catch { }
     $status = 'OK'
     $resultLevel = 'Unknown'
     if (-not $msg) {

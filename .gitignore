@@ -36,3 +36,7 @@ build/
 Thumbs.db
 Desktop.ini
 $RECYCLE.BIN/
+
+# Release build outputs (built by tools/make-release.sh, never committed)
+*.sha256
+*.nupkg

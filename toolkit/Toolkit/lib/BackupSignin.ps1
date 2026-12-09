@@ -642,9 +642,9 @@ function Get-SignInAccessScan {
         $al = Get-RegistryScalar $winlogon 'AutoAdminLogon'
         if ($null -eq $al) { $r.AutoLogon = $false }
         else { $r.AutoLogon = ([string]$al -eq '1') }
-        $pwd = Get-RegistryValuePresence $winlogon 'DefaultPassword'
-        if ($pwd -eq 'present') { $r.AutoLogonPasswordPresent = $true }
-        elseif ($pwd -eq 'absent') { $r.AutoLogonPasswordPresent = $false }
+        $pwState = Get-RegistryValuePresence $winlogon 'DefaultPassword'
+        if ($pwState -eq 'present') { $r.AutoLogonPasswordPresent = $true }
+        elseif ($pwState -eq 'absent') { $r.AutoLogonPasswordPresent = $false }
         else { $r.AutoLogonPasswordPresent = $null }
     } catch {
         $r.AutoLogon = $null
@@ -886,11 +886,11 @@ function Get-TempProfileCurrentSid {
     try { return [string][System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { return '' }
 }
 
-function ConvertFrom-TempProfileEvent($Event) {
+function ConvertFrom-TempProfileEvent($LogEvent) {
     $msg = ''
-    try { $msg = [string]$Event.Message } catch { }
+    try { $msg = [string]$LogEvent.Message } catch { }
     if ($msg.Length -gt 240) { $msg = $msg.Substring(0, 240) }
-    return [pscustomobject]@{ Id = [int]$Event.Id; Time = $Event.TimeCreated; Message = $msg.Trim() }
+    return [pscustomobject]@{ Id = [int]$LogEvent.Id; Time = $LogEvent.TimeCreated; Message = $msg.Trim() }
 }
 
 function Read-TempProfileEvents([int]$Days = 0) {

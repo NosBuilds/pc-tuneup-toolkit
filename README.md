@@ -1,10 +1,15 @@
 # PC Tune-up Toolkit
 
+[![tests](https://github.com/NosBuilds/pc-tuneup-toolkit/actions/workflows/tests.yml/badge.svg)](https://github.com/NosBuilds/pc-tuneup-toolkit/actions/workflows/tests.yml)
+
 A consent-first tune-up and health-check app for Windows 10 and 11, written in PowerShell with a WPF window.
 It checks how a PC is doing, explains the results in plain English, and only changes something when you tick it
 and confirm. Most changes can be undone; the ones that cannot are labelled as such.
 
-Version **3.9.0** · [MIT License](LICENSE) · by NosBuilds ([github.com/NosBuilds](https://github.com/NosBuilds))
+Version **3.9.1** · [MIT License](LICENSE) · by NosBuilds ([github.com/NosBuilds](https://github.com/NosBuilds))
+
+This is the first public release of a tool whose internal history goes back to version 2.1. New here after being burned
+by a scammy "PC cleaner"? Start with [LANDING.md](LANDING.md).
 
 > **No warranty.** This is hobby software for tidying PCs. It comes "as is" (see [LICENSE](LICENSE)). It changes
 > Windows settings and can delete files and uninstall apps when you tell it to. Back up what matters and read the
@@ -13,7 +18,8 @@ Version **3.9.0** · [MIT License](LICENSE) · by NosBuilds ([github.com/NosBuil
 ## Screenshots
 
 These are the real app window and the real HTML report. None of them shows data from a real PC; see
-[How the screenshots were made](#how-the-screenshots-were-made).
+[How the screenshots were made](#how-the-screenshots-were-made). The window screenshots are from 3.9.0 (they show v3.9.0 in the header), so they
+do not show the short "What Check my PC looks at" list that 3.9.1 and later show under the button.
 
 | Simple tab, before a check | Clean & speed up: nothing is pre-ticked |
 | --- | --- |
@@ -25,8 +31,9 @@ These are the real app window and the real HTML report. None of them shows data 
 
 ## What it does
 
-- **Check my PC** (Simple tab): a read-only health check. Results are grouped as *Needs fixing*, *Worth a look* and
-  *Fine*, with fixed, documented thresholds and no overall score.
+- **Check my PC** (Simple tab): a read-only health check. Before it runs, the tab lists what it looks at. Results are grouped as *Needs fixing*, *Worth a look* and
+  *Fine*, with fixed, [documented thresholds](toolkit/README.txt#L739) (the "HEALTH THRESHOLDS" section of the guide)
+  and no overall score.
 - **Fix ticked items**: applies only what you ticked, after you confirm. Each row says what it changes and whether it
   can be undone.
 - **Advanced tab**: detailed read-only checks (drives, startup, security, crashes, network, backup status and more),
@@ -41,7 +48,10 @@ The full user guide is [`toolkit/README.txt`](toolkit/README.txt); a one-page ve
 ## Consent-first
 
 - Nothing is pre-ticked in Simple or in *Clean & speed up* (the test suite checks the pickers start unticked), and
-  nothing runs until you confirm.
+  nothing runs until you confirm. One exception: after you uninstall an app, the "Delete leftovers?" window pre-ticks
+  only the items that clearly belong to the app you just removed (strong matches); the rest start unticked, and nothing
+  is deleted until you click the button. Deleted folders cannot be restored; registry keys are saved to a `.reg` file
+  first so Undo can put them back.
 - A restore point is made before the first change (`Checkpoint-Computer`; this needs admin). If you already have one
   from the last 24 hours, the app uses that instead. If System Protection is off, or a restore point cannot be made,
   the app says so and you have to type `CONTINUE` to carry on without one; otherwise it stops and changes nothing.
@@ -58,15 +68,21 @@ The full user guide is [`toolkit/README.txt`](toolkit/README.txt); a one-page ve
 
 The code uses PowerShell, WMI/CIM, the registry and Windows' own tools (for example `powercfg`, `DISM`, `sfc`,
 `vssadmin`, `fsutil`, `w32tm`, `netsh`, `reagentc`, `cleanmgr`, `robocopy`, Task Scheduler, `Optimize-Volume`,
-`Repair-Volume`). There are no `Invoke-WebRequest`, `WebClient`, BITS or package-manager calls in the app. It does not
-upload anything from the PC.
+`Repair-Volume`). There are no `Invoke-WebRequest`, `WebClient`, BITS or package-manager calls in the app. It downloads
+nothing and uploads nothing from the PC.
 
-The only network activity is optional or Windows' own:
+Only the optional checks below use the network, and each runs only when you choose it:
 
-- the *Connection check* (about 20 pings to your router and the internet, plus two DNS lookups);
-- the optional clock comparison / sync (`w32tm`);
-- the optional "check for pending updates" (the Windows Update COM API);
-- *Repair Windows system files* (`DISM /RestoreHealth` may fetch clean files from Windows Update).
+- the *Connection check*: 20 pings each to your router (the default gateway), `1.1.1.1`, `8.8.8.8` and
+  `www.microsoft.com` (that last one only if the lookup works), plus two DNS lookups of `www.microsoft.com`;
+- the clock comparison (`w32tm /stripchart` asks `time.windows.com` once) and *Sync the clock* (`w32tm /resync`);
+- "check for pending updates" (the Windows Update COM API asks Microsoft's update service);
+- *Repair Windows system files* (`DISM /RestoreHealth` may fetch clean files from Windows Update);
+- the Microsoft Defender quick scan: the toolkit only starts it (`Start-MpScan`), but Defender's own cloud
+  protection may contact Microsoft during it, as it can at any time.
+
+Some cards have links to Microsoft or graphics-driver pages; they open in your browser only if you click them. The
+wireless network report (`netsh wlan show wlanreport`) reads Windows' own logs and does not use the network.
 
 ## Requirements
 
@@ -78,19 +94,27 @@ The only network activity is optional or Windows' own:
 
 ## How to run it
 
-1. Download or clone this repository and, if it came as a zip, right-click the zip > Properties > tick *Unblock*
-   before extracting.
-2. Open the `toolkit` folder and double-click **`Start.cmd`**. (The compiled `PC Tune-up Toolkit.exe` launcher is not
-   in this repository; to get it, build it from [`src/launcher`](src/launcher/BUILD.md) with the `csc.exe` that is
-   built into Windows. It only starts the same scripts.)
-3. Windows may say "Windows protected your PC" because the app is not code-signed. That is expected; use *More info*,
+**Easiest: the release zip.**
+
+1. Download `PC-Tune-up-Toolkit-3.9.1-public.zip` from this repository's
+   [Releases page](https://github.com/NosBuilds/pc-tuneup-toolkit/releases). Its SHA-256 is in
+   [`RELEASE-NOTES.md`](RELEASE-NOTES.md) and [`CHANGELOG.md`](CHANGELOG.md) so you can check the download.
+2. Right-click the zip > *Properties* > tick *Unblock* > *OK*, then extract the whole zip (do not run it from inside the
+   zip).
+3. Double-click **`PC Tune-up Toolkit.exe`** (red lightning icon). It only starts the same PowerShell scripts as
+   `Start.cmd`, which is next to it if the .exe is blocked.
+4. Windows may say "Windows protected your PC" because the app is not code-signed. That is expected; use *More info*,
    then *Run anyway*. On Windows 11 with Smart App Control on, Windows may block it outright; the app then cannot
    run, and you should not turn Smart App Control off just for it.
-4. Simple tab > **Check my PC** > tick what you want > **Fix ticked items**.
+5. Simple tab > **Check my PC** > tick what you want > **Fix ticked items**.
 
-Keep `Start.cmd`, `Undo.cmd` and the `Toolkit` folder together. Reports are written to `toolkit\Reports`, and they can
-include the PC name, user name and installed app names, so treat them as private. `Undo.cmd` asks for admin and
-re-opens itself; `Start-TextMode.cmd` opens the text menu.
+**From a clone (or the "Download ZIP" button on the code page).** The source has no .exe: open the `toolkit` folder
+and double-click **`Start.cmd`** (same window). You can build the .exe yourself from
+[`src/launcher`](src/launcher/BUILD.md), with the `csc.exe` built into Windows or as described there for Linux.
+
+Keep `Start.cmd`, `Undo.cmd`, the .exe (if you have it) and the `Toolkit` folder together. Reports are written to a
+`Reports` folder next to them, and they can include the PC name, user name and installed app names, so treat them as
+private. `Undo.cmd` asks for admin and re-opens itself; `Start-TextMode.cmd` opens the text menu.
 
 ## What it only reads, and what it can change
 
@@ -133,6 +157,34 @@ and anti-cheat software, and VPN / remote-access software at startup. Python is 
 line; `startup: <name>` also keeps it on at startup). The shipped file is only comments and neutral examples.
 *Advanced > Protected on this PC* shows what is protected.
 
+## Beta testers wanted
+
+Home users and solo repair techs: please try the main flow and tell us how it went.
+
+1. **Simple tab > Check my PC** (it only reads).
+2. Tick **one** fix > **Fix ticked items**.
+3. **Undo it** (*Advanced > Undo changes*, or `Undo.cmd`).
+
+Then open a [beta feedback issue](https://github.com/NosBuilds/pc-tuneup-toolkit/issues/new?template=beta-feedback.yml)
+and attach the **shareable summary** (*Share summary* after the check). The summary hides the PC name, user names, serial
+numbers (BIOS, board, drives, volumes and the Windows product ID), MAC and IP addresses, network names and email
+addresses; the test suite plants each of these and checks that none survive. Read it before you post it anyway: names
+you typed into apps or file names can still show. Known gap: a PC name, user name or serial is **not** hidden when the
+whole value is one or two characters, or is exactly one of these common words (any capitals): `user`, `users`, `admin`,
+`administrator`, `guest`, `public`, `default`, `system`, `windows`, `microsoft`, `network`, `ethernet`, `wifi` / `wi-fi`,
+`workgroup`, `none`, `n/a`, all zeros, `1234567890`, or factory filler such as "To be filled by O.E.M." (the app does
+this so ordinary words in the report are not blanked out). A PC called `Admin` or a user called `User` therefore shows;
+`Admin-PC` does not. Bugs go in a
+[bug report](https://github.com/NosBuilds/pc-tuneup-toolkit/issues/new?template=bug-report.yml).
+
+## Support and a future tech edition
+
+Support is through [GitHub Issues](https://github.com/NosBuilds/pc-tuneup-toolkit/issues) on this repository. A paid
+edition for repair techs is being considered: branded visit reports and batch or USB tooling for many PCs. It does not
+exist yet. There is nothing to buy, no licence key, and nothing in this free toolkit will be locked or removed for it.
+To join the waitlist or say what you would need, open a
+[tech edition interest issue](https://github.com/NosBuilds/pc-tuneup-toolkit/issues/new?template=tech-edition-interest.yml).
+
 ## Not included
 
 The author's USB-stick tooling used some third-party repair tools. They are **not** in this repository and not part of
@@ -141,7 +193,8 @@ The toolkit itself does not need any of them.
 
 ## Tests
 
-`tests/test-suite.ps1` is an offline suite: every Windows call is mocked and it only touches its own temp folder.
+`tests/test-suite.ps1` is an offline suite: every Windows call is mocked. It writes only in its own private temp folder, which
+it deletes when it finishes, and it only reads the files of the repository.
 
 ```sh
 # PowerShell 7 on Linux, macOS or Windows
@@ -149,9 +202,36 @@ pwsh -NoProfile -File tests/test-suite.ps1
 # or: sh tests/run-tests.sh
 ```
 
-Last run on this copy: **2557 passed, 0 failed** (PowerShell 7.7 on Linux). I did not run this exact copy under Windows
-PowerShell 5.1 or on a real Windows PC when preparing it, and the suite does not open the WPF window; the window's own
-self-test (`Gui.ps1 -SelfTest`) needs Windows.
+Last run on this copy: **2676 passed, 0 failed** (PowerShell 7.7 on Linux). Run against the extracted release zip
+(`PCTK_ROOT=<extracted folder>`), it is 2677 passed, 0 failed, because the .exe version check also runs.
+
+Windows: the first run on a real Windows 10 PC (Windows PowerShell 5.1, not as administrator) opened the window fine,
+but the suite stopped after 1335 passes and 9 failures. All of them were problems in the tests, not in the app: the
+suite assumed pwsh 7 in places (it started `pwsh` next to `$PSHOME`, used `-Include` with `-LiteralPath`, which 5.1
+ignores, and expected a symbolic link to be creatable), and a few tests read the real PC (installed Riot or Epic games,
+a real `robocopy`). They were fixed, and a failing check now prints a `reason:` line and an unexpected
+error counts as a FAIL and the run goes on, so one run shows everything. The third Windows run went through the whole
+suite: 2668 passed, 4 failed, 1 skipped, and none of the 4 was an app bug (see the CHANGELOG). **The fourth Windows run (Windows PowerShell 5.1), with the
+test fixes made after the third run, passed: 2673 passed, 0 failed, 1 skipped (the skip is by design: a read-only-folder
+test that needs `chmod`).** The suite does
+not open the WPF window; the window's own self-test (`Gui.ps1 -SelfTest`) needs Windows.
+
+GitHub Actions ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)) runs the suite with `pwsh` on Ubuntu on
+every push and pull request, plus PSScriptAnalyzer 1.25.0 over `toolkit/` and `tests/`. The analyzer job fails only on
+Error-severity findings; there are none today. Warnings are listed in the job log but do not fail it. On this copy
+there are 3517 warnings and 805 information notes (PSScriptAnalyzer 1.25.0, run locally, unfiltered), mostly style rules the code breaks on purpose (global
+variables for the shared app state, empty `catch { }` blocks around optional Windows reads, `Write-Host` in the
+text menu). The analyzer's "assignment to automatic variable" rule (`$sender`, `$Event`, `$args`, `$pwd`) now has no
+findings: 3.9.1 renamed those parameters and locals.
+
+A correction about the `$home` bug that 3.9.1 fixes: an earlier version of this README said PSScriptAnalyzer does not
+flag it. That was wrong. Run on the 3.9.0 `Sketchy.ps1`, PSScriptAnalyzer 1.25.0 reports 5 findings of that kind
+(`PSAvoidAssignmentToAutomaticVariable`, severity Error), so the CI analyzer job would have failed on it. What hid it
+was a local run filtered with `-Severity Error`, which shows 0 findings for that file. The CI job runs the analyzer
+unfiltered (the workflow has a comment saying not to add `-Severity`, and the suite checks that), and the suite keeps
+its own guard against assigning to read-only variables as a second line of defence. A Windows job (PowerShell
+7 and Windows PowerShell 5.1) also runs. It is marked experimental and cannot fail the workflow, although the fourth Windows run on a real Windows 10 PC
+passed (2673 passed, 0 failed, 1 skipped by design); it lists its FAIL and SKIP lines in the job summary and keeps the full logs.
 
 `tests/render-sample-report.ps1` renders the HTML report from a made-up PC for documentation.
 
@@ -170,7 +250,8 @@ self-test (`Gui.ps1 -SelfTest`) needs Windows.
 
 ```
 toolkit/            the app: Start.cmd, Start-TextMode.cmd, Undo.cmd, never-touch.txt, guides, Toolkit/ (Gui.ps1, Main.ps1, lib/)
-src/launcher/       C# source for the optional .exe launcher, manifest, icon and BUILD.md
+src/launcher/       C# source for the .exe launcher, its manifest and BUILD.md (icon: toolkit/Toolkit/app.ico)
+tools/              make-release.sh: builds the release zip (launcher .exe + toolkit/)
 tests/              offline test suite and a sample-report renderer
 docs/screenshots/   images used in this README
 ```

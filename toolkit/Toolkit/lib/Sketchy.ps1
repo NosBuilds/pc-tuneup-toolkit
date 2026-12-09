@@ -19,8 +19,18 @@ $global:TK.KnownGoodWebHosts = @(
     'startpage.com', 'www.startpage.com', 'ecosia.org', 'www.ecosia.org',
     'brave.com', 'search.brave.com', 'microsoft.com', 'www.microsoft.com',
     'msn.com', 'www.msn.com', 'outlook.com', 'office.com', 'www.office.com',
-    'ntp.msn.com', 'search.msn.com', 'www.dofo.com'
+    'ntp.msn.com', 'search.msn.com'
 )
+
+# Search engine NAMES (Firefox browser.search.defaultenginename, Chromium and policy names) that people
+# normally choose on purpose. A name is only ever compared whole (case-insensitive), never searched for inside text.
+$global:TK.KnownGoodSearchEngineNames = @(
+    'Google', 'Google Search', 'Bing', 'Microsoft Bing', 'DuckDuckGo', 'Yahoo', 'Yahoo!', 'Yahoo! Search',
+    'Ecosia', 'Startpage', 'Startpage.com', 'Brave', 'Brave Search', 'Qwant', 'Wikipedia (en)', 'Amazon.com', 'eBay'
+)
+
+# Browser-internal schemes (a new-tab page, settings pages and the like).
+$global:TK.KnownGoodBrowserSchemes = 'about|chrome|edge|brave|opera|start|ms-windows-store'
 
 function Test-IsRemoteAccessName([string]$Text) {
     if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
@@ -30,22 +40,80 @@ function Test-IsRemoteAccessName([string]$Text) {
 function Get-UrlHost([string]$Url) {
     if ([string]::IsNullOrWhiteSpace($Url)) { return '' }
     $u = $Url.Trim()
-    if ($u -match '^[a-z][a-z0-9+.-]*://([^/]+)') { return $matches[1].ToLower() }
-    if ($u -match '^([^/:\s]+)') { return $matches[1].ToLower() }
-    return ''
+    $h = ''
+    $colon = $u.IndexOf(':')
+    if ($colon -gt 0 -and $u.Substring(0, $colon) -match '^[a-z][a-z0-9+.-]*$') {
+        # A scheme is followed by //. http:///evil.example/, https:evil.example and about:blank have no host part.
+        # A bare host with a port (evil.example:8080) is not a scheme.
+        $rest = $u.Substring($colon + 1)
+        if ($rest.StartsWith('//')) {
+            $h = (($rest.Substring(2)) -split '[/?#\\]', 2)[0].ToLower()
+        } elseif ($rest -match '^\d+([/?#]|$)') {
+            return $u.Substring(0, $colon).ToLower()
+        } else { return '' }
+    }
+    elseif ($u -match '^//') { $h = (($u.Substring(2)) -split '[/?#\\]', 2)[0].ToLower() }
+    elseif ($u -match '^([^/:\s]+)') { return $matches[1].ToLower() }
+    # 3.9.1: drop a user-name part and a port, so https://google.com@evil.example/ is judged as evil.example
+    # and https://www.google.com:443/ as www.google.com.
+    if ($h.Contains('@')) { $h = $h.Substring($h.LastIndexOf('@') + 1) }
+    if ($h -match '^(\[[0-9a-f:.]*\]|[^:]*):\d*$') { $h = $matches[1] }
+    if ($h -notmatch '[a-z0-9]') { return '' }   # ':', '.', '[]' and the like are not a host
+    return $h
 }
 
+# 3.9.1: Chromium's search-URL templates. {google:baseURL} and {bing:baseURL} stand for that engine's own
+# address (which ends in /), so what follows is a path or query on Google or Bing. Only these two names count.
+$global:TK.KnownGoodSearchTemplate = '^\{(google|bing):baseURL\}(.*)$'
+
 function Test-IsKnownGoodWebHost([string]$UrlOrHost) {
-    if ([string]::IsNullOrWhiteSpace($UrlOrHost)) { return $true }
+    if ([string]::IsNullOrWhiteSpace($UrlOrHost)) { return $false }
     $u = $UrlOrHost.Trim()
-    if ($u -match '^(about:|chrome:|edge:|brave:|opera:|start:|ms-windows-store:|microsoft-edge:)') { return $true }
-    if ($u -match 'newtab|new-tab-page|ntp\.msn\.com') { return $true }
+    # 3.9.1: Chromium search template. Known-good only when what follows cannot move to another site:
+    # no // or backslash (another host), no @ (user-name part), no leading . or : (joins onto the host name),
+    # no scheme, and no dot before the first / ? or #.
+    if ($u -match $global:TK.KnownGoodSearchTemplate) {
+        $rest = $matches[2]
+        if ($rest -match '://|[\\@]' -or $rest -match '^//' -or $rest -match '^[.:]') { return $false }
+        $seg = ($rest -split '[/?#]', 2)[0]
+        if ($seg.Contains('.')) { return $false }
+        return $true
+    }
+    # A {name:...} token that is not one of the two above is not known-good.
+    if ($u -match '^\{') { return $false }
+    # 3.9.1: only the scheme decides for browser-internal pages (chrome://newtab, about:newtab, edge://newtab).
+    # Text such as "newtab" or "ntp.msn.com" somewhere else in a web address no longer counts (the host does).
+    if ($u -match ('^(' + $global:TK.KnownGoodBrowserSchemes + '):')) { return $true }
+    # microsoft-edge:<address> only opens the address in Edge, so the address itself is judged.
+    if ($u -match '^microsoft-edge:(.*)$') {
+        $inner = $matches[1].Trim()
+        if ($inner -match '^//') { $inner = $inner.TrimStart('/') }
+        if ($inner -match '^https?://') { return (Test-IsKnownGoodWebHost $inner) }
+        return $false
+    }
+    # No readable host (//evil.example/, http://:80/, https://user@) is not known-good. An unset value is
+    # handled by the callers, which only judge a value that is there.
     $h = Get-UrlHost $u
-    if (-not $h) { return $true }
+    if (-not $h) { return $false }
     foreach ($g in $global:TK.KnownGoodWebHosts) {
         if ($h -eq $g -or $h.EndsWith('.' + $g)) { return $true }
     }
     return $false
+}
+
+# True when a search engine NAME is on the known-good name list (whole name, any capitals).
+function Test-IsKnownGoodSearchEngineName([string]$Name) {
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $true }
+    $n = ($Name.Trim() -replace '\s+', ' ')
+    foreach ($g in $global:TK.KnownGoodSearchEngineNames) { if ($n -ieq $g) { return $true } }
+    return $false
+}
+
+# True when a homepage / startup / search setting has a value. An empty or blank value means the setting is
+# not set (the browser uses its default), so it is not judged and never reported as a hijack.
+function Test-HasSettingValue($Value) {
+    if ($null -eq $Value) { return $false }
+    return -not [string]::IsNullOrWhiteSpace([string]$Value)
 }
 
 function New-SketchyFinding([string]$Kind, [string]$Title, [string]$Detail) {
@@ -81,8 +149,9 @@ function Get-RemoteAccessFindings {
     foreach ($n in @(Get-UninstallDisplayNames)) {
         if (Test-IsRemoteAccessName $n) { $hits += [pscustomobject]@{ Name = $n; How = 'installed' } }
     }
+    $notChecked = @()
     try {
-        foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+        foreach ($p in @(Get-Process -ErrorAction Stop)) {
             $hay = [string]$p.Name + ' ' + [string]$p.ProcessName
             try { if ($p.Path) { $hay += ' ' + $p.Path } } catch { }
             if (Test-IsRemoteAccessName $hay) {
@@ -90,7 +159,7 @@ function Get-RemoteAccessFindings {
                 $hits += [pscustomobject]@{ Name = $nm; How = 'running right now' }
             }
         }
-    } catch { }
+    } catch { $notChecked += New-SketchyNotChecked 'Running apps' $_ 'The list of running apps could not be read.' }
     try {
         foreach ($it in @(Get-StartupItems)) {
             $hay = [string]$it.Name + ' ' + [string]$it.Command
@@ -98,7 +167,7 @@ function Get-RemoteAccessFindings {
                 $hits += [pscustomobject]@{ Name = [string]$it.Name; How = 'set to start with Windows' }
             }
         }
-    } catch { }
+    } catch { $notChecked += New-SketchyNotChecked 'Startup apps' $_ 'The list of apps that start with Windows could not be read.' }
     $out = @()
     $seen = @{}
     foreach ($h in $hits) {
@@ -108,7 +177,7 @@ function Get-RemoteAccessFindings {
         $seen[$k] = $true
         $out += New-SketchyFinding 'remote' $label ($label + ' is ' + $h.How + '. Remote-access apps are often legitimate, but they are also used in support scams. Worth a look if you did not install this.')
     }
-    return $out
+    return @($out) + @($notChecked)
 }
 
 # ---------------------------------------------------------------------
@@ -136,17 +205,23 @@ function Get-BrowserPolicyFindings {
     )
     $seen = @{}
     foreach ($d in $defs) {
-        $home = Get-PolicyString $d.Key 'HomepageLocation'
-        if ($home -and -not (Test-IsKnownGoodWebHost $home)) {
-            $k = $d.Browser + '|home|' + $home
+        $homePage = Get-PolicyString $d.Key 'HomepageLocation'
+        if ((Test-HasSettingValue $homePage) -and -not (Test-IsKnownGoodWebHost $homePage)) {
+            $k = $d.Browser + '|home|' + $homePage
             if (-not $seen.ContainsKey($k)) {
                 $seen[$k] = $true
-                $out += New-SketchyFinding 'hijack' ($d.Browser + ' homepage policy') ($d.Browser + ' has a Windows policy setting the homepage to ' + $home + '. Worth a look if you did not choose this.')
+                $out += New-SketchyFinding 'hijack' ($d.Browser + ' homepage policy') ($d.Browser + ' has a Windows policy setting the homepage to ' + $homePage + '. Worth a look if you did not choose this.')
             }
         }
+        # An address is judged by its host; a name only by the known-good name list.
         $search = Get-PolicyString $d.Key 'DefaultSearchProviderSearchURL'
-        if (-not $search) { $search = Get-PolicyString $d.Key 'DefaultSearchProviderName' }
-        if ($search -and -not (Test-IsKnownGoodWebHost $search)) {
+        $searchIsGood = $true
+        if (Test-HasSettingValue $search) { $searchIsGood = Test-IsKnownGoodWebHost $search }
+        else {
+            $search = Get-PolicyString $d.Key 'DefaultSearchProviderName'
+            if (Test-HasSettingValue $search) { $searchIsGood = (Test-IsKnownGoodSearchEngineName $search) -or (Test-IsKnownGoodWebHost $search) }
+        }
+        if ((Test-HasSettingValue $search) -and -not $searchIsGood) {
             $k = $d.Browser + '|search|' + $search
             if (-not $seen.ContainsKey($k)) {
                 $seen[$k] = $true
@@ -165,7 +240,7 @@ function Get-BrowserPolicyFindings {
         $urls = @()
         foreach ($n in @(Get-PolicyValueNames $startupUrlsKey)) {
             $u = Get-PolicyString $startupUrlsKey $n
-            if ($u -and -not (Test-IsKnownGoodWebHost $u)) { $urls += $u }
+            if ((Test-HasSettingValue $u) -and -not (Test-IsKnownGoodWebHost $u)) { $urls += $u }
         }
         if ($urls.Count -gt 0) {
             $k = $d.Browser + '|start|' + ($urls -join ',')
@@ -203,12 +278,17 @@ function Get-ChromiumPrefFindings($Inv) {
         }
         if (-not $prefPath -or -not (Test-Path -LiteralPath $prefPath)) { continue }
         $pref = Read-JsonSafe $prefPath
-        $home = ''
+        if ($null -eq $pref) {
+            # Read-JsonSafe gives $null for a file that is damaged, empty, too big for Windows PowerShell 5.1, or locked.
+            $out += New-SketchyNotChecked ($p.Browser + ' / ' + $p.Profile + ' settings') $null 'The Preferences file could not be read (damaged, empty, too large, or in use).'
+            continue
+        }
+        $homePage = ''
         $searchUrl = ''
         $searchName = ''
         $startupUrls = @()
         if ($pref) {
-            try { $home = [string]$pref.homepage } catch { }
+            try { $homePage = [string]$pref.homepage } catch { }
             try { if ($pref.session -and $pref.session.startup_urls) { $startupUrls = @($pref.session.startup_urls | ForEach-Object { [string]$_ }) } } catch { }
             try {
                 if ($pref.default_search_provider) {
@@ -218,17 +298,22 @@ function Get-ChromiumPrefFindings($Inv) {
             } catch { }
         }
         $label = $p.Browser + ' / ' + $p.Profile
-        if ($home -and -not (Test-IsKnownGoodWebHost $home)) {
-            $out += New-SketchyFinding 'hijack' ($label + ' homepage') ($label + ' homepage is set to ' + $home + '. Worth a look if you did not choose this.')
+        if ((Test-HasSettingValue $homePage) -and -not (Test-IsKnownGoodWebHost $homePage)) {
+            $out += New-SketchyFinding 'hijack' ($label + ' homepage') ($label + ' homepage is set to ' + $homePage + '. Worth a look if you did not choose this.')
         }
         foreach ($u in $startupUrls) {
-            if ($u -and -not (Test-IsKnownGoodWebHost $u)) {
+            if ((Test-HasSettingValue $u) -and -not (Test-IsKnownGoodWebHost $u)) {
                 $out += New-SketchyFinding 'hijack' ($label + ' startup page') ($label + ' opens ' + $u + ' when the browser starts. Worth a look if you did not choose this.')
             }
         }
-        $searchHay = ($searchUrl + ' ' + $searchName).Trim()
-        if ($searchHay -and -not (Test-IsKnownGoodWebHost $searchUrl) -and -not (Test-IsKnownGoodWebHost $searchName)) {
+        # An address is judged by its host. The name is only used when there is no address, and then it
+        # has to be on the known-good name list (a hijacker can call a bad engine "Google").
+        $searchBad = $false
+        if (Test-HasSettingValue $searchUrl) { $searchBad = -not (Test-IsKnownGoodWebHost $searchUrl) }
+        elseif (Test-HasSettingValue $searchName) { $searchBad = -not ((Test-IsKnownGoodSearchEngineName $searchName) -or (Test-IsKnownGoodWebHost $searchName)) }
+        if ($searchBad) {
             $shown = $searchName; if (-not $shown) { $shown = $searchUrl }
+            if ($searchUrl -and $searchName) { $shown = $searchName + ' (' + $searchUrl + ')' }
             $out += New-SketchyFinding 'hijack' ($label + ' search engine') ($label + ' default search is ' + $shown + '. Worth a look if you did not choose this.')
         }
     }
@@ -249,20 +334,25 @@ function Get-FirefoxPrefFindings($Inv) {
         }
         if (-not (Test-Path -LiteralPath $prefs)) { continue }
         $raw = ''
-        try { $raw = Get-Content -LiteralPath $prefs -Raw -ErrorAction Stop } catch { continue }
-        $home = ''
-        if ($raw -match 'user_pref\(\s*"browser\.startup\.homepage"\s*,\s*"([^"]+)"') { $home = $matches[1] }
+        try { $raw = Get-Content -LiteralPath $prefs -Raw -ErrorAction Stop }
+        catch {
+            $out += New-SketchyNotChecked ('Firefox / ' + $p.Profile + ' settings') $_ 'prefs.js could not be read.'
+            continue
+        }
+        $homePage = ''
+        if ($raw -match 'user_pref\(\s*"browser\.startup\.homepage"\s*,\s*"([^"]+)"') { $homePage = $matches[1] }
         $search = ''
         if ($raw -match 'user_pref\(\s*"browser\.search\.defaultenginename"\s*,\s*"([^"]+)"') { $search = $matches[1] }
         $label = 'Firefox / ' + $p.Profile
-        if ($home) {
-            foreach ($part in @($home -split '\|')) {
-                if ($part -and -not (Test-IsKnownGoodWebHost $part)) {
+        if ($homePage) {
+            foreach ($part in @($homePage -split '\|')) {
+                if ((Test-HasSettingValue $part) -and -not (Test-IsKnownGoodWebHost $part)) {
                     $out += New-SketchyFinding 'hijack' ($label + ' homepage') ($label + ' homepage is set to ' + $part + '. Worth a look if you did not choose this.')
                 }
             }
         }
-        if ($search -and -not (Test-IsKnownGoodWebHost $search)) {
+        # defaultenginename is a NAME ("Google", "DuckDuckGo"), so it is compared with the known-good name list.
+        if ((Test-HasSettingValue $search) -and -not (Test-IsKnownGoodSearchEngineName $search) -and -not (Test-IsKnownGoodWebHost $search)) {
             $out += New-SketchyFinding 'hijack' ($label + ' search engine') ($label + ' default search is ' + $search + '. Worth a look if you did not choose this.')
         }
     }
@@ -281,15 +371,35 @@ function Get-FlaggedExtensionFindings($Inv) {
 }
 
 # Everything in one list. $Inv is the browser inventory (optional; collected if missing).
+# 3.9.1: a part that errors is reported as "could not be checked"
+# instead of being dropped silently (a dropped part used to read as "clean").
+function New-SketchyNotChecked([string]$What, $Err, [string]$Note = '') {
+    $why = ''
+    try { if ($Err -and $Err.Exception) { $why = ([string]$Err.Exception.Message -split "`r?`n")[0] } } catch { }
+    $d = 'This part of the check could not run, so the toolkit cannot say whether it is clean.'
+    if ($Note) { $d += ' ' + $Note }
+    if ($why) { $d += ' (' + $why + ')' }
+    $f = New-SketchyFinding 'notchecked' ($What + ' (could not be checked)') $d
+    $f.Level = 'Unknown'
+    return $f
+}
+
 function Get-SketchyFindings($Inv) {
     $out = @()
-    try { $out += @(Get-RemoteAccessFindings) } catch { }
-    try { $out += @(Get-BrowserPolicyFindings) } catch { }
+    try { $out += @(Get-RemoteAccessFindings) } catch { $out += New-SketchyNotChecked 'Remote-access apps' $_ }
+    try { $out += @(Get-BrowserPolicyFindings) } catch { $out += New-SketchyNotChecked 'Browser policies' $_ }
     if ($null -eq $Inv) {
-        try { $Inv = @(Get-BrowserInventory) } catch { $Inv = @() }
+        try { $Inv = @(Get-BrowserInventory) } catch { $Inv = @(); $out += New-SketchyNotChecked 'Browser profiles' $_ }
     }
-    try { $out += @(Get-ChromiumPrefFindings $Inv) } catch { }
-    try { $out += @(Get-FirefoxPrefFindings $Inv) } catch { }
-    try { $out += @(Get-FlaggedExtensionFindings $Inv) } catch { }
+    try { $out += @(Get-ChromiumPrefFindings $Inv) } catch { $out += New-SketchyNotChecked 'Chrome / Edge / Brave / Opera settings' $_ }
+    try { $out += @(Get-FirefoxPrefFindings $Inv) } catch { $out += New-SketchyNotChecked 'Firefox settings' $_ }
+    try { $out += @(Get-FlaggedExtensionFindings $Inv) } catch { $out += New-SketchyNotChecked 'Browser extensions' $_ }
     return @($out)
+}
+
+# The same list, but if the whole check fails it returns one "could not be checked" entry. Use this
+# instead of Invoke-Safe, which returns its default (an empty list = "clean") when a check throws.
+function Get-SketchyFindingsSafe($Inv) {
+    try { return @(Get-SketchyFindings $Inv) }
+    catch { return @(New-SketchyNotChecked 'Anything sketchy?' $_ 'The whole check failed.') }
 }

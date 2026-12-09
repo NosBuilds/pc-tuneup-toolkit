@@ -413,16 +413,16 @@ function Get-PendingRestartReasons {
     return [pscustomobject]@{ Reasons = @($out); NotRead = $notRead }
 }
 
-function ConvertFrom-UpdateEvent($Event) {
+function ConvertFrom-UpdateEvent($LogEvent) {
     $title = ''; $code = ''
     try {
-        $x = [xml]$Event.ToXml()
+        $x = [xml]$LogEvent.ToXml()
         foreach ($dn in @($x.Event.EventData.Data)) {
             if ($dn.Name -eq 'updateTitle') { $title = [string]$dn.'#text' }
             elseif ($dn.Name -eq 'errorCode') { $code = [string]$dn.'#text' }
         }
     } catch { }
-    return [pscustomobject]@{ Id = [int]$Event.Id; Time = $Event.TimeCreated; Title = $title.Trim(); Code = $code.Trim() }
+    return [pscustomobject]@{ Id = [int]$LogEvent.Id; Time = $LogEvent.TimeCreated; Title = $title.Trim(); Code = $code.Trim() }
 }
 
 function Read-UpdateEvents([int]$Days = $global:TK.UpdateFailDays) {

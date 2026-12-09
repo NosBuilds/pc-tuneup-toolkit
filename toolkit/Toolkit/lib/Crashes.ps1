@@ -316,11 +316,11 @@ function Get-CrashGroups($Scan) {
         $drvGroups += [pscustomobject]@{ Vendor = $v; Count = $inc.Count; Last = ($inc | Sort-Object | Select-Object -Last 1) }
     }
     return [pscustomobject]@{
-        Apps       = @($apps.Values | Sort-Object @{ Expression = { $_.Count }; Descending = $true }, @{ Expression = { [datetime]$_.Last }; Descending = $true })
-        BlueScreens = @($bsod.Values | Sort-Object @{ Expression = { $_.Count }; Descending = $true })
+        Apps       = @($apps.Values | Sort-Object @{ Expression = { $_.Count }; Descending = $true }, @{ Expression = { [datetime]$_.Last }; Descending = $true }, @{ Expression = { [string]$_.App }; Descending = $false })
+        BlueScreens = @($bsod.Values | Sort-Object @{ Expression = { $_.Count }; Descending = $true }, @{ Expression = { [long]$_.Code }; Descending = $false })
         PowerCuts  = [pscustomobject]@{ Count = $cuts.Count; Last = (@($cuts) | Sort-Object | Select-Object -Last 1); PowerButton = $kpButton }
-        GpuResets  = @($gpuGroups | Sort-Object @{ Expression = { $_.Count }; Descending = $true })
-        GpuDriverLogs = @($drvGroups | Sort-Object @{ Expression = { $_.Count }; Descending = $true })
+        GpuResets  = @($gpuGroups | Sort-Object @{ Expression = { $_.Count }; Descending = $true }, @{ Expression = { [string]$_.Vendor }; Descending = $false })
+        GpuDriverLogs = @($drvGroups | Sort-Object @{ Expression = { $_.Count }; Descending = $true }, @{ Expression = { [string]$_.Vendor }; Descending = $false })
         Whea       = [pscustomobject]@{ Errors = $wheaErr.Count; Corrected = $wheaCor.Count; Last = (@($wheaErr) | Sort-Object | Select-Object -Last 1) }
     }
 }

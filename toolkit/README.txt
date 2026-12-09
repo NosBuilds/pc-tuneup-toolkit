@@ -1,9 +1,10 @@
-PC TUNE-UP TOOLKIT  v3.9.0
+PC TUNE-UP TOOLKIT  v3.9.1
 =========================================================================
 
-NOTE (source repository): the compiled "PC Tune-up Toolkit.exe" is not in this
-repository. Start the app with Start.cmd, or build the .exe from src\launcher
-(see BUILD.md there). Wherever this guide says the .exe, Start.cmd does the same.
+NOTE: the release zip includes the compiled "PC Tune-up Toolkit.exe". A copy
+of the source code does not; there, start the app with Start.cmd, or build
+the .exe from src\launcher (see BUILD.md there). Wherever this guide says the
+.exe, Start.cmd does the same.
 
 CONTENTS
   Part 1 - Getting started
@@ -39,7 +40,7 @@ CONTENTS
   Part 4 - Sharing and the welcome screen
     SHAREABLE SUMMARY (READ-ONLY)
     WELCOME SCREEN
-  What's new in 3.9
+  What's new in 3.9.1 and 3.9
 
 
 =========================================================================
@@ -52,11 +53,13 @@ A software-only tune-up app for Windows 10 and 11. It can run from a
 folder or a USB stick. It uses PowerShell already built into Windows.
 It does not upload anything from the PC, and it does not download or
 install other programs. The only online steps are optional: a Windows
-Update check, the connection check (pings and two name lookups), and
+Update check, the connection check (20 pings each to your router, 1.1.1.1, 8.8.8.8
+and www.microsoft.com, plus two name lookups of www.microsoft.com), the
+clock comparison and clock sync (they ask a time server), the Defender
+quick scan (Defender's own cloud protection may contact Microsoft), and
 Windows' own file repair (DISM may fetch clean Windows files from
 Windows Update). You can skip all of them. The health check never
-goes online; the optional ticked "Compare clock with internet time"
-and "Sync the clock now" do (they ask a time server).
+goes online by itself. The full list is under REQUIREMENTS below.
 
 
 BEFORE YOU START
@@ -83,7 +86,9 @@ HOW TO START
    you click No, the toolkit stays open in limited mode and does
    not keep asking.
 4. On the Simple tab click "Check my PC". Tick what you want fixed,
-   then click "Fix ticked items". Nothing is pre-ticked. A restore
+   then click "Fix ticked items". Nothing is pre-ticked (one exception:
+   after you uninstall an app, the leftovers list ticks only items that
+   clearly belong to it, and nothing is deleted until you click). A restore
    point is made before the first change (if System Protection is
    off, the toolkit says so and asks before carrying on without one).
 
@@ -153,7 +158,7 @@ keep one on.
 See exactly what is protected with Advanced > Protected on this PC.
 
 To protect extra programs or folders on this PC, edit never-touch.txt
-in the same folder as "PC Tune-up Toolkit.exe" (or add never-touch.json).
+in the same folder as Start.cmd (or add never-touch.json).
 One name or path fragment per line. Lines that start with # are ignored.
 Put "startup:" in front of an item that must also never be turned off
 at startup. Put "startup only:" in front of an app that should only be
@@ -185,8 +190,14 @@ also use System Restore.
 Reports are saved in a Reports folder next to the app (or on the USB
 stick), in a folder named after the PC and the date. Each visit has one
 visit report (visit-report.html); you can copy it to the Desktop so the
-customer keeps a copy when the USB stick is removed. Reports can include the PC name, user
-name, and installed app names, so treat them as private.
+customer keeps a copy when the USB stick is removed. The Done page has
+a "Copy the visit report to the Desktop" box; it starts unticked, and
+the copy is made only when you tick it. The text menu asks "Copy the
+before/after report to the Desktop?" with No as the default. A copy on
+the Desktop is not scrubbed: the file name starts with "PC Tune-up" and
+the PC name, and the report itself can include the PC name. Reports can
+include the PC name, user name, and installed app names, so treat them
+as private.
 
 
 IF WINDOWS BLOCKS THE APP
@@ -204,12 +215,16 @@ without resetting Windows); help that PC another way.
 
 REQUIREMENTS
 Windows 10 or 11. An administrator account (or an admin password) is needed for cleanup and for checks that say Needs admin; you can still open the toolkit without it.
-No extra software and no internet connection, except the optional
-Windows Update check, the connection check and the Windows file
-repair.
+No extra software. Nothing is downloaded or uploaded. Only these
+optional checks use the network, when you choose them: the connection
+check, the clock comparison and clock sync (w32tm), the Windows Update
+check, the Windows file repair (DISM may fetch files from Windows
+Update), and the Defender quick scan (Defender's own cloud protection
+may contact Microsoft). Links open in your browser only if you click.
 
 To run it from a USB stick, copy the whole folder to the stick and
-keep "PC Tune-up Toolkit.exe" next to the Toolkit folder.
+keep Start.cmd and "PC Tune-up Toolkit.exe" (if you have it) next to
+the Toolkit folder.
 
 
 NON-ENGLISH WINDOWS
@@ -790,13 +805,19 @@ memory, graphics, drive space, the full text of cards that need a
 look, and titles only for cards that look fine. The full summary
 (every card's full text) is one click away (or one extra yes in the
 text menu; no is the default). It starts with "Made by PC Tune-up
-Toolkit v3.8.0, nothing was changed to make this." Work or school is
+Toolkit v3.9.1, nothing was changed to make this." Work or school is
 never included. Before it is shown or saved, it
 hides the PC name, user names, serial numbers (PC, board, drives),
 drive volume serials, MAC addresses, IPv4 and IPv6 addresses, Wi-Fi
-and network names, email addresses, and printer, audio and Bluetooth
-device names. Something that only looks like
+and network names, email addresses, and printer, audio, Bluetooth
+and camera device names. Something that only looks like
 an address (for example a version number like 10.0.0.1) is hidden too.
+Not hidden: a PC name, user name or serial that is only one or two
+characters, or that is exactly a common word (user, users, admin,
+administrator, guest, public, default, system, windows, microsoft,
+network, ethernet, wifi, workgroup, none, n/a, all zeros) or factory
+filler such as "To be filled by O.E.M.", so ordinary words are not
+blanked out. A user called User shows; Admin-PC does not.
 Checks that only run when you ask (the connection check, the
 Windows system file check, and the wireless network report) are listed
 on one "Not run:" line, and the
@@ -818,6 +839,31 @@ stick, or the app opened straight from inside the zip) nothing is
 saved and the screen simply shows again next time. Nothing is ever
 written into the app or zip files. The text menu shows the same text.
 
+
+=========================================================================
+WHAT'S NEW IN 3.9.1
+First public release of a tool whose internal history goes back to 2.1.
+- Anything sketchy?: the browser homepage, startup page and search
+  checks work again. In 3.9.0 they never ran (a coding error), so a
+  changed homepage was reported as fine.
+- Anything sketchy? no longer calls a check clean when part of it could
+  not run (an unreadable browser settings file, the running-app or
+  startup list, or the whole check). It says "could not be checked",
+  and the report lists those parts under their own heading.
+- Fixed: a web address was counted as safe if it only contained the
+  words newtab or ntp.msn.com somewhere. Only the site itself (or a
+  browser's own new-tab page) counts now. A bad search engine cannot
+  pass by calling itself Google, and Firefox engine names such as
+  DuckDuckGo are no longer reported as hijacks. www.dofo.com is no
+  longer on the known-good list.
+- Anything sketchy?: Chromium's own search templates such as
+  {google:baseURL}search?q={searchTerms} are no longer flagged, but an
+  unknown template, or one followed by another site, is. An address with
+  no readable site name (//evil.example/) is flagged too.
+- The Done page's "Copy the visit report to the Desktop" box starts
+  unticked, and the text menu's desktop-copy question defaults to No.
+- Simple tab: before Check my PC runs, a short list shows what it
+  looks at. It is a list only; there is nothing to tick.
 
 =========================================================================
 WHAT'S NEW IN 3.9

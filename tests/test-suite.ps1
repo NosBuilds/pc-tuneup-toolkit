@@ -14,6 +14,17 @@ if (-not $env:PCTK_FIX_DIR) { $env:PCTK_FIX_DIR = $env:PCTK_TK }
 # Personal-data guard used by the leak checks below: any C:\Users\<name> other than the neutral sample names.
 $global:PublicLeakRx = '(?i)C:\\Users\\(?!(Sam|Example|TEMP|Public|Default|All Users|x|Other|Test|testuser|Sample)\b)[A-Za-z]'
 $onWindows = [Environment]::OSVersion.Platform -eq 'Win32NT'
+# Everything this suite makes in the temp folder (pctk-360-never-*, pctk-360-rep-*, pctk-profile-results, pctk-ad-*, ...) goes into
+# ONE private folder, pctk-suite-<id>, because TEMP/TMP/TMPDIR point at it while the suite runs (child PowerShells inherit that).
+# The try/finally at the very end puts the variables back and deletes that one folder, also when checks fail. Nothing that was
+# already in the temp folder, or that another program makes there, is touched.
+$suiteTempBase = [IO.Path]::GetTempPath()
+$suiteTemp = Join-Path $suiteTempBase ('pctk-suite-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $suiteTemp -Force | Out-Null
+$suiteSavedTemp = @{ TEMP = $env:TEMP; TMP = $env:TMP; TMPDIR = $env:TMPDIR }
+foreach ($suiteVar in @('TEMP', 'TMP', 'TMPDIR')) { Set-Item -LiteralPath ('Env:' + $suiteVar) -Value $suiteTemp }
+try {
+# (The body of the suite below is not indented; it is one try block, closed by the finally at the end of the file.)
 $d = $env:PCTK_LIB
 if (-not $d) { $d = $env:PCTK_LIB }
 
@@ -42,17 +53,58 @@ $global:TK380Root = Split-Path -Parent (Split-Path -Parent $d)
 $fail = 0
 $pass = 0
 $pending = 0
+$skipCount = 0
 # Checks that need the 2.5.0.0 exe, which is compiled on Windows later. Shown, never hidden, not counted as failures.
 function Pending([string]$Name, $Cond) {
     if ($Cond) { $script:pass++; Write-Host ("PASS  " + $Name) }
-    else { $script:pending++; Write-Host ("PENDING (needs the 3.9.0.0 exe built on Windows)  " + $Name) }
+    else { $script:pending++; Write-Host ("PENDING (needs the 3.9.1.0 exe built on Windows)  " + $Name) }
 }
-function Check([string]$Name, $Cond) {
+# $Why (optional) is a string or a script block that is only evaluated when the check fails. It prints one
+# "  reason:" line under the FAIL line, so a failure on another machine can be diagnosed from the log alone.
+function Check([string]$Name, $Cond, $Why = $null) {
     if ($Cond) { $script:pass++; Write-Host ("PASS  " + $Name) }
-    else { $script:fail++; Write-Host ("FAIL  " + $Name) }
+    else {
+        $script:fail++; Write-Host ("FAIL  " + $Name)
+        if ($null -ne $Why) {
+            $w = ''
+            try { if ($Why -is [scriptblock]) { $w = (@(& $Why) -join "`n") } else { $w = [string]$Why } } catch { $w = '(reason failed: ' + $_.Exception.Message + ')' }
+            if ($w) { foreach ($wl in @($w -split "`r?`n" | Select-Object -First 400)) { Write-Host ('  reason: ' + $wl) } }
+        }
+    }
 }
+# A test that cannot run on this machine (for example no right to make links) is reported as SKIP, not as a pass or fail.
+function Skip([string]$Name, [string]$Why) { $script:skipCount++; Write-Host ('SKIP  ' + $Name + ' (' + $Why + ')') }
+# Makes a link to a folder for a test. A symbolic link needs a privilege that a normal (non-admin) Windows user
+# does not have, so on Windows a junction (no privilege needed) is the fallback. Returns 'symlink', 'junction' or ''
+# (nothing could be made; '' is false in an if). The app tests the ReparsePoint attribute, which both kinds have.
+function New-TestLink([string]$Path, [string]$Target) {
+    try { New-Item -ItemType SymbolicLink -Path $Path -Target $Target -ErrorAction Stop | Out-Null; return 'symlink' } catch { }
+    if ([Environment]::OSVersion.Platform -eq 'Win32NT') {
+        try { New-Item -ItemType Junction -Path $Path -Target $Target -ErrorAction Stop | Out-Null; return 'junction' } catch { }
+    }
+    return ''
+}
+# Removes a link made by New-TestLink without touching what it points to. On Windows PowerShell 5.1, Remove-Item -Force on a
+# junction threw "Object reference not set to an instance of an object" (third Windows run), so the
+# link is removed with the .NET call, which deletes only the link; Remove-Item is the fallback.
+function Remove-TestLink([string]$Path) {
+    try { [IO.Directory]::Delete($Path); return } catch { }
+    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+}
+# An unexpected error (not a failed check) is counted as a FAIL, with where it happened, and the suite goes on with the
+# next statement, so one run shows every problem instead of stopping at the first. (A "continue" in a trap resumes after
+# the statement that threw. Errors that tests expect are caught inside the tests with try/catch and never reach this.)
+function Write-SuiteError($Err) {
+    $script:fail++
+    Write-Host ('FAIL  suite error (not a check): ' + $Err.Exception.Message)
+    try { Write-Host ('  reason: at ' + $Err.InvocationInfo.ScriptName + ':' + $Err.InvocationInfo.ScriptLineNumber + '  ' + $Err.InvocationInfo.Line.Trim()) } catch { }
+}
+trap { Write-SuiteError $_; continue }
+# A big "try { ... } finally { ... }" is one statement to the trap above, so an error inside it would skip everything up to
+# the finally. Each such block therefore starts with its own copy of this trap ("trap { Write-SuiteError $_; continue }"),
+# which counts the error and goes on with the next statement inside the block.
 
-Check 'version is 3.9.0' ($global:TK.Version -eq '3.9.0')
+Check 'version is 3.9.1' ($global:TK.Version -eq '3.9.1')
 
 # ---------- Hosts / remote-access name matching ----------
 Check 'remote AnyDesk'            (Test-IsRemoteAccessName 'AnyDesk')
@@ -68,7 +120,7 @@ Check 'good host bing'            (Test-IsKnownGoodWebHost 'www.bing.com')
 Check 'good host duckduckgo'      (Test-IsKnownGoodWebHost 'https://duckduckgo.com/?q=test')
 Check 'good about:blank'          (Test-IsKnownGoodWebHost 'about:blank')
 Check 'good chrome newtab'        (Test-IsKnownGoodWebHost 'chrome://newtab')
-Check 'good empty'                (Test-IsKnownGoodWebHost '')
+Check 'empty host is not known-good (fail closed; callers skip an unset value)' (-not (Test-IsKnownGoodWebHost ''))
 Check 'bad hijack host'           (-not (Test-IsKnownGoodWebHost 'https://search-malware-example.invalid/home'))
 Check 'url host parse'            ((Get-UrlHost 'https://ads.example.com/path') -eq 'ads.example.com')
 
@@ -134,18 +186,19 @@ Check 'problem device = Look'       ((Lv $devLook 'Devices') -eq 'Look')
 $work = Join-Path ([IO.Path]::GetTempPath()) ('tk150' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work -Force | Out-Null
 try {
+    trap { Write-SuiteError $_; continue }
     $real = Join-Path $work 'real'
     $link = Join-Path $work 'link'
     New-Item -ItemType Directory -Path $real -Force | Out-Null
     [IO.File]::WriteAllBytes((Join-Path $real 'secret.bin'), (New-Object byte[] 4096))
     $madeLink = $false
-    try { New-Item -ItemType SymbolicLink -Path $link -Target $real -ErrorAction Stop | Out-Null; $madeLink = $true } catch { }
+    $madeLink = New-TestLink $link $real
     if ($madeLink) {
         $bytes = Get-FolderBytes $link
         Check 'Get-FolderBytes skips symlink root (0 bytes)' ($bytes -eq 0)
         Check 'target file still there' (Test-Path -LiteralPath (Join-Path $real 'secret.bin'))
     } else {
-        Write-Host 'SKIP  Get-FolderBytes symlink test (could not create a symlink here)'
+        Skip 'Get-FolderBytes symlink test' 'could create neither a symbolic link nor a junction here'
     }
     $plain = Get-FolderBytes $real
     Check 'Get-FolderBytes counts a real folder' ($plain -eq 4096)
@@ -174,7 +227,7 @@ Check 'every step has an estimate' (@($defs | Where-Object { -not $_.Estimate })
 $root = Split-Path -Parent (Split-Path -Parent $d)
 $readme = Get-Content -LiteralPath (Join-Path $root 'README.txt') -Raw
 $readme = $readme + "`n" + [IO.File]::ReadAllText((Join-Path $global:TK380Root 'Toolkit/CHANGELOG.txt'))
-Check 'README is v3.9.0'         ($readme -match '^PC TUNE-UP TOOLKIT  v3\.9\.0' -and $readme -notmatch 'v1\.[56789]\.0')
+Check 'README is v3.9.1'         ($readme -match '^PC TUNE-UP TOOLKIT  v3\.9\.1' -and $readme -notmatch 'v1\.[56789]\.0')
 Check 'README lists disk 10%'     ($readme -match 'under 10%' -and $readme -match '10 GB')
 Check 'README lists startup 8/15' ($readme -match 'more than 8' -and $readme -match 'more than 15')
 Check 'README lists RAM 75/90'    ($readme -match '75%' -and $readme -match '90%')
@@ -272,6 +325,7 @@ Check 'no WebView2 policy path'               ((@($defs | Where-Object { $_.PsPa
 $workBg = Join-Path ([IO.Path]::GetTempPath()) ('tk150bg' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $workBg -Force | Out-Null
 try {
+    trap { Write-SuiteError $_; continue }
     $script:Reg = @{}
     function Get-RegValue([string]$PsPath, [string]$Name) {
         $k = $PsPath + '|' + $Name
@@ -328,6 +382,7 @@ Check 'unsupported counts as off'  (-not (Test-NicPowerSavingOn ([pscustomobject
 $workNic = Join-Path ([IO.Path]::GetTempPath()) ('tk150nic' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $workNic -Force | Out-Null
 try {
+    trap { Write-SuiteError $_; continue }
     $script:NicApplied = @()
     function Get-Command {
         param($Name, [switch]$ErrorAction)
@@ -365,6 +420,7 @@ $workAppx = Join-Path ([IO.Path]::GetTempPath()) ('tk150appx' + [guid]::NewGuid(
 New-Item -ItemType Directory -Path $workAppx -Force | Out-Null
 $oldLocal = $env:LOCALAPPDATA
 try {
+    trap { Write-SuiteError $_; continue }
     $env:LOCALAPPDATA = $workAppx
     $pkgRoot = Join-Path $workAppx 'Packages'
     $family = 'king.com.CandyCrushSaga_testfamily'
@@ -385,12 +441,12 @@ try {
     New-Item -ItemType Directory -Path $real -Force | Out-Null
     [IO.File]::WriteAllText((Join-Path $real 'keep.txt'), 'keep')
     $made = $false
-    try { New-Item -ItemType SymbolicLink -Path $link -Target $real -ErrorAction Stop | Out-Null; $made = $true } catch { }
+    $made = New-TestLink $link $real
     if ($made) {
         Clear-AppxLeftoverFolder 'king.com.CandyCrushSaga' $fam2
         Check 'symlink leftover skipped'  ((Test-Path -LiteralPath (Join-Path $real 'keep.txt')) -and ((Get-Content -LiteralPath (Join-Path $real 'keep.txt') -Raw) -match 'keep'))
     } else {
-        Write-Host 'SKIP  leftover symlink test (could not create a symlink here)'
+        Skip 'leftover symlink test' 'could create neither a symbolic link nor a junction here'
     }
 } finally {
     $env:LOCALAPPDATA = $oldLocal
@@ -415,16 +471,17 @@ $appRoot = Split-Path -Parent $tkRoot    # folder with README.txt
 
 # ---------- Parse cleanliness, ASCII, no backup clutter ----------
 $parseErr = 0; $nonAscii = @()
-foreach ($f in @(Get-ChildItem -LiteralPath $appRoot -Recurse -File -Include *.ps1)) {
+# (Do not use -Include together with -LiteralPath: Windows PowerShell 5.1 ignores -Include then and returns every file.)
+foreach ($f in @(Get-ChildItem -LiteralPath $appRoot -Recurse -File | Where-Object { $_.Extension -ieq '.ps1' })) {
     $e = $null
     [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$e)
     if ($e) { $parseErr += @($e).Count; foreach ($x in @($e)) { Write-Host ('  parse: ' + $f.Name + ':' + $x.Extent.StartLineNumber + ' ' + $x.Message) } }
 }
-foreach ($f in @(Get-ChildItem -LiteralPath $appRoot -Recurse -File -Include *.ps1, *.cmd, *.txt)) {
+foreach ($f in @(Get-ChildItem -LiteralPath $appRoot -Recurse -File | Where-Object { @('.ps1', '.cmd', '.txt') -contains $_.Extension.ToLower() })) {
     if (@([IO.File]::ReadAllBytes($f.FullName) | Where-Object { $_ -gt 127 }).Count -gt 0) { $nonAscii += $f.Name }
 }
-Check 'all .ps1 files parse cleanly'        ($parseErr -eq 0)
-Check 'scripts and README are ASCII only'   ($nonAscii.Count -eq 0)
+Check 'all .ps1 files parse cleanly'        ($parseErr -eq 0) ('parse errors: ' + $parseErr + ' (the "  parse:" lines above name the file and line)')
+Check 'scripts and README are ASCII only'   ($nonAscii.Count -eq 0) ('files with non-ASCII bytes: ' + (($nonAscii | Select-Object -Unique) -join ', '))
 Check 'no .bak / backup files in the app'   (@(Get-ChildItem -LiteralPath $appRoot -Recurse -Force -File | Where-Object { $_.Name -match '\.(bak|orig|old|tmp)$|~$' }).Count -eq 0)
 Check 'Space.ps1 exists'                    (Test-Path -LiteralPath (Join-Path $d 'Space.ps1'))
 
@@ -432,15 +489,15 @@ $gui = Get-Content -LiteralPath (Join-Path $tkRoot 'Gui.ps1') -Raw
 $mainTxt = Get-Content -LiteralPath (Join-Path $tkRoot 'Main.ps1') -Raw
 $undoTxt = Get-Content -LiteralPath (Join-Path $tkRoot 'Undo.ps1') -Raw
 $qjTxt = Get-Content -LiteralPath (Join-Path $d 'QuickJob.ps1') -Raw
-Check 'GUI shows v3.9.0'                   ($gui -match 'Text="v3\.9\.0"' -and $gui -notmatch 'v1\.[45]\.' -and $gui -notmatch 'Text="v1\.[6789]')
+Check 'GUI shows v3.9.1'                   ($gui -match 'Text="v3\.9\.1"' -and $gui -notmatch 'v1\.[45]\.' -and $gui -notmatch 'Text="v1\.[6789]')
 Check 'GUI loads Space.ps1 (UI + worker)'   (([regex]::Matches($gui, "'Cleanup', 'Space'")).Count -eq 2)
 Check 'Main.ps1 loads Space.ps1'            ($mainTxt -match "Space\.ps1")
 Check 'Undo.ps1 loads Space + Cleanup'      ($undoTxt -match "Space\.ps1" -and $undoTxt -match "Cleanup\.ps1")
 $launcher = Join-Path $global:PublicRepoRoot 'src/launcher/Launcher.cs'
 if (Test-Path -LiteralPath $launcher) {
     $lc = Get-Content -LiteralPath $launcher -Raw
-    Check 'launcher source is 3.9.0.0'     ($lc -match 'AssemblyVersion\("3\.9\.0\.0"\)' -and $lc -match 'AssemblyFileVersion\("3\.9\.0\.0"\)' -and $lc -match 'AssemblyInformationalVersion\("3\.9\.0\.0"\)' -and $lc -notmatch '1\.(10|[789])\.0')
-    Check 'launcher manifest is 3.9.0.0'   ((Get-Content -LiteralPath (Join-Path $global:PublicRepoRoot 'src/launcher/app.manifest') -Raw) -match 'assemblyIdentity version="3\.9\.0\.0"')
+    Check 'launcher source is 3.9.1.0'     ($lc -match 'AssemblyVersion\("3\.9\.1\.0"\)' -and $lc -match 'AssemblyFileVersion\("3\.9\.1\.0"\)' -and $lc -match 'AssemblyInformationalVersion\("3\.9\.1\.0"\)' -and $lc -notmatch '1\.(10|[789])\.0')
+    Check 'launcher manifest is 3.9.1.0'   ((Get-Content -LiteralPath (Join-Path $global:PublicRepoRoot 'src/launcher/app.manifest') -Raw) -match 'assemblyIdentity version="3\.9\.1\.0"')
 }
 
 # ---------- Optional items start unticked (window and text menu) ----------
@@ -496,10 +553,17 @@ $saveEnv = @{}
 foreach ($n in @('USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData', 'SystemDrive', 'SystemRoot')) { $saveEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
 function MkFile([string]$Path, [int]$Bytes) { New-Item -ItemType Directory -Path (Split-Path -Parent $Path) -Force | Out-Null; [IO.File]::WriteAllBytes($Path, (New-Object byte[] $Bytes)) }
 try {
+    trap { Write-SuiteError $_; continue }
     MkFile (Join-Path $wk 'm/a.bin') 1000
     MkFile (Join-Path $wk 'm/sub/b.bin') 500
-    $m = Measure-FolderFast (Join-Path $wk 'm')
-    Check 'Measure-FolderFast fallback size'   ($m.Ok -and $m.Bytes -eq 1500 -and $m.Method -eq 'PowerShell')
+    # The fallback is only used when robocopy is missing. A real Windows PC has robocopy, so say it is missing here.
+    $m = & { function Get-RobocopyPath { return $null }; Measure-FolderFast (Join-Path $wk 'm') }
+    Check 'Measure-FolderFast fallback size'   ($m.Ok -and $m.Bytes -eq 1500 -and $m.Method -eq 'PowerShell') { 'Ok=' + $m.Ok + ' Bytes=' + $m.Bytes + ' Method=' + $m.Method }
+    if ($onWindows) {
+        # On real Windows the robocopy path is the normal one. Same answer as the fallback, and the method says so.
+        $mr = Measure-FolderFast (Join-Path $wk 'm')
+        Check 'Measure-FolderFast uses the real robocopy on Windows' ($mr.Ok -and $mr.Bytes -eq 1500 -and $mr.Method -eq 'robocopy') { 'Ok=' + $mr.Ok + ' Bytes=' + $mr.Bytes + ' Method=' + $mr.Method + ' robocopy=' + (Get-RobocopyPath) }
+    }
     Check 'Measure-FolderFast missing = 0'     ((Measure-FolderFast (Join-Path $wk 'nope')).Bytes -eq 0)
 
     # ---------- Valve files ----------
@@ -514,7 +578,7 @@ try {
     $steam = Join-Path $wk 'Steam'; $lib2 = Join-Path $wk 'Lib2'
     MkFile (Join-Path $steam 'steamapps/common/GameA/game.exe') 10
     MkFile (Join-Path $lib2 'steamapps/common/GameB/game.exe') 10
-    $lib2Esc = $lib2 -replace '\\', '\\\\'
+    $lib2Esc = $lib2.Replace('\', '\\')   # (-replace '\\','\\\\' would give FOUR backslashes: a .NET replacement text has no escapes)
     [IO.File]::WriteAllText((Join-Path $steam 'steamapps/libraryfolders.vdf'), ("`"libraryfolders`" { `"0`" { `"path`" `"" + $lib2Esc + "`" } }"))
     [IO.File]::WriteAllText((Join-Path $steam 'steamapps/appmanifest_1.acf'), "`"AppState`" { `"appid`" `"1`" `"name`" `"Game A`" `"installdir`" `"GameA`" `"SizeOnDisk`" `"5000000000`" `"LastPlayed`" `"1763300000`" }")
     [IO.File]::WriteAllText((Join-Path $lib2 'steamapps/appmanifest_2.acf'), "`"AppState`" { `"appid`" `"2`" `"name`" `"Game B`" `"installdir`" `"GameB`" `"SizeOnDisk`" `"0`" }")
@@ -896,13 +960,16 @@ function Measure-FolderFast([string]$Path) {
     if (Test-Path -LiteralPath $Path) { foreach ($f in @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue)) { $b += $f.Length } }
     return [pscustomobject]@{ Path = $Path; Bytes = $b; Ok = $true; Method = 'test' }
 }
-$all = @(Get-InstalledApps)
-Check 'apps: desktop + store together'      ($all.Count -eq 5)
+# Get-InstalledApps also looks for Riot games and orphaned game folders on the real drives. On a PC that has
+# Riot or Epic games that would add rows, so this test says there are none (they have their own tests below).
+$all = @(& { function Get-RiotProductEntries { return @() }; function Get-OrphanedGameFolders { return @() }; Get-InstalledApps })
+$allWhy = { 'rows: ' + (($all | ForEach-Object { [string]$_.Name + ' [' + [string]$_.Kind + '/' + [string]$_.Source + ']' }) -join ', ') }
+Check 'apps: desktop + store together'      ($all.Count -eq 5) $allWhy
 Check 'apps: every row has a Caution field' (@($all | Where-Object { $_.PSObject.Properties.Name -notcontains 'Caution' }).Count -eq 0)
 Check 'apps: biggest first'                 ($all[0].Name -eq 'Bravo' -and [double]$all[0].Bytes -ge [double]$all[1].Bytes)
 Check 'apps: Store app protected'           (@($all | Where-Object { $_.PackageName -eq 'Microsoft.WindowsStore' })[0].Protected -eq 'Microsoft Store')
 Check 'apps: no row is ticked/selected'     (@($all | Where-Object { $_.PSObject.Properties.Name -contains 'Selected' -or $_.PSObject.Properties.Name -contains 'IsChecked' }).Count -eq 0)
-Check 'filter: desktop'                     (@(Select-AppList $all '' 'desktop').Count -eq 3)
+Check 'filter: desktop'                     (@(Select-AppList $all '' 'desktop').Count -eq 3) $allWhy
 Check 'filter: store'                       (@(Select-AppList $all '' 'store').Count -eq 2)
 Check 'filter: hide protected'              (@(Select-AppList $all '' 'removable' | Where-Object { $_.Protected }).Count -eq 0)
 Check 'search: by name, any case'           (@(Select-AppList $all 'bRaV' 'all').Count -eq 1)
@@ -1519,7 +1586,7 @@ $oEpicMan = Join-Path $ow 'EpicManifests'; $oEpicRoot = Join-Path $ow 'Epic Game
 BigF (Join-Path $oEpicRoot 'Fortnite/FortniteGame/Content/Paks') 'a.pak' 20000
 BigF (Join-Path $oEpicRoot 'OldGame/OldGame/Content/Paks') 'b.pak' 20000
 New-Item -ItemType Directory -Path $oEpicMan -Force | Out-Null
-[IO.File]::WriteAllText((Join-Path $oEpicMan 'ABC.item'), ('{ "DisplayName": "Fortnite", "InstallLocation": "' + ((Join-Path $oEpicRoot 'Fortnite') -replace '\\', '\\\\') + '" }'))
+[IO.File]::WriteAllText((Join-Path $oEpicMan 'ABC.item'), ('{ "DisplayName": "Fortnite", "InstallLocation": "' + ((Join-Path $oEpicRoot 'Fortnite').Replace('\', '\\')) + '" }'))   # JSON escaping: one backslash becomes two
 function Get-EpicManifestDir { return $oEpicMan }
 
 Check 'orphan: Riot install root found'     ((Get-RiotInstallRoots) -contains $oGames)
@@ -1534,7 +1601,7 @@ Check 'orphan: small folder skipped'        (-not (@($orph | Where-Object { $_.I
 Check 'orphan: non-game folder skipped'     (-not (@($orph | Where-Object { $_.InstallLocation -eq $oShots }).Count))
 $oE = @($orph | Where-Object { $_.InstallLocation -eq (Join-Path $oEpicRoot 'OldGame') })[0]
 Check 'orphan: Epic folder without manifest detected' ($null -ne $oE -and $oE.OrphanReason -match 'Epic Games Launcher no longer tracks')
-Check 'orphan: Epic game with manifest not orphaned' (-not (@($orph | Where-Object { $_.InstallLocation -eq (Join-Path $oEpicRoot 'Fortnite') }).Count))
+Check 'orphan: Epic game with manifest not orphaned' (-not (@($orph | Where-Object { $_.InstallLocation -eq (Join-Path $oEpicRoot 'Fortnite') }).Count)) { 'tracked paths read from the manifest: ' + ((@(Get-EpicTrackedPaths) | ForEach-Object { [string]$_ }) -join ' | ') + '; manifest dir: ' + (Get-EpicManifestDir) }
 Check 'orphan: tracked by uninstall entry not orphaned' ((Test-OrphanFolderGuard $oLoR) -eq '' -and ($global:TK.OrphanGuardExtra = @{ Tracked = @((Join-Path $oLoR 'live')) }) -and (Test-OrphanFolderGuard $oLoR) -match 'still tracks')
 $global:TK.OrphanGuardExtra = $null
 Check 'orphan: never pre-ticked / not protected' (@($orph | Where-Object { $_.Protected -or $_.PSObject.Properties.Name -match '^(Picked|Selected|Checked|IsChecked)$' }).Count -eq 0)
@@ -1566,13 +1633,13 @@ Check 'orphan guard: relative path'         ((Test-OrphanFolderGuard 'Riot Games
 $orph2 = @(Get-OrphanedGameFolders)
 Check 'orphan: saves/worlds/wallpaper never listed' (-not (@($orph2 | Where-Object { $_.InstallLocation -in @($oSave, (Split-Path -Parent $oWorld), $oWall) }).Count))
 $oLink = Join-Path $oGames 'LinkedGame'; BigF (Join-Path $oLink 'bin') 'g.exe' 20000
-$linkOk = $true
-try { New-Item -ItemType SymbolicLink -Path (Join-Path $oLink 'outside') -Target $oLeague -ErrorAction Stop | Out-Null } catch { $linkOk = $false }
+$linkKind = New-TestLink (Join-Path $oLink 'outside') $oLeague
+$linkOk = [bool]$linkKind
 if ($linkOk) {
     Check 'orphan guard: link inside refused'   ((Test-OrphanFolderGuard $oLink) -match 'link')
     Check 'orphan: folder with link not listed' (-not (@(Get-OrphanedGameFolders) | Where-Object { $_.InstallLocation -eq $oLink }))
-    Remove-Item -LiteralPath (Join-Path $oLink 'outside') -Force
-} else { Check 'orphan guard: link test (symlink not available, skipped)' $true }
+    Remove-TestLink (Join-Path $oLink 'outside')
+} else { Skip 'orphan guard: link inside refused / folder with link not listed' 'could create neither a symbolic link nor a junction here' }
 $global:TK.OrphanGuardExtra = @{ Tracked = @('/', $oGames) }
 Check 'orphan: broad tracked path (drive root / Riot root) ignored' ((Test-OrphanFolderGuard $oLoR) -eq '')
 $global:TK.OrphanGuardExtra = $null
@@ -1648,7 +1715,7 @@ function MenuRun([string]$pick) {
     $script:MenuAnswers = [System.Collections.Queue]::new(); $script:MenuAnswers.Enqueue($pick); $script:MenuAnswers.Enqueue('')
     function Read-Host { param($Prompt) if ($script:MenuAnswers.Count) { return $script:MenuAnswers.Dequeue() }; return '' }
     $script:MenuPrompts = @()
-    return ((Show-UninstallMenu 6>&1 | Out-String) + ($script:MenuPrompts -join "`n"))
+    return ((Show-UninstallMenu 6>&1 | Out-String -Width 4096) + ($script:MenuPrompts -join "`n"))
 }
 $m1 = MenuRun '1'
 Check 'text menu 1 app: singular wording'   ($m1 -match 'This app will be uninstalled with its own uninstaller' -and $m1 -match 'Uninstall this app now\?' -and $m1 -notmatch 'These 1|\(s\)')
@@ -1669,7 +1736,7 @@ Select-UninstallLeftovers `$one | Out-Null
 Write-Host '---'
 Select-UninstallLeftovers `$three | Out-Null
 "@ | Set-Content -LiteralPath $lhScript
-$lhAll = (& (Get-Process -Id $PID).Path -NoProfile -File $lhScript 2>&1 | Out-String) -split '---'
+$lhAll = (& (Get-Process -Id $PID).Path -NoProfile -File $lhScript 2>&1 | Out-String -Width 4096) -split '---'
 Remove-Item -LiteralPath $lhScript -Force
 $lhOut = $lhAll[0]; $lhOut3 = $lhAll[1]
 Check 'text menu leftovers: 1 vs 3'         ($lhOut -match 'This leftover belongs to the removed app ' -and $lhOut3 -match 'These 3 leftovers belong to the removed apps ')
@@ -1731,7 +1798,7 @@ foreach (`$q in '', 'Corsair', '') {
 Write-Host ('RD ' + `$caution.Id + ' ' + `$orphan.Id + ' ' + `$plain.Id)
 foreach (`$r in `$res) { Write-Host ('RD ' + `$r) }
 "@ | Set-Content -LiteralPath $rdScript
-$rdOut = (& (Get-Process -Id $PID).Path -NoProfile -File $rdScript 2>&1 | Out-String)
+$rdOut = (& (Get-Process -Id $PID).Path -NoProfile -File $rdScript 2>&1 | Out-String -Width 4096)
 Remove-Item -LiteralPath $rdScript -Force
 $rdLines = @($rdOut -split "`r?`n" | Where-Object { $_ -like 'RD *' } | ForEach-Object { $_.Substring(3) })
 $rdIds = @(); if ($rdLines.Count -ge 1) { $rdIds = @($rdLines[0] -split ' ') }
@@ -1780,7 +1847,7 @@ Check 'GUI header is 3.6.1'                ($guiSrc -match 'window version \(3\.
 $exe17 = Join-Path $root 'PC Tune-up Toolkit.exe'
 if (Test-Path -LiteralPath $exe17) {
     $exeText = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($exe17))
-    Pending 'exe version resource says 3.9.0.0'  ($exeText -match '3\.9\.0\.0' -and $exeText -notmatch '1\.([6789]|10)\.0\.0|2\.[0-9]\.0\.0|3\.[0-8]\.[01]\.0')
+    Pending 'exe version resource says 3.9.1.0'  ($exeText -match '3\.9\.1\.0' -and $exeText -notmatch '1\.([6789]|10)\.0\.0|2\.[0-9]\.0\.0|3\.[0-8]\.[01]\.0')
 }
 
 # ---------- 1) Slow-startup report ----------
@@ -2092,9 +2159,10 @@ Check 'amd: shown in the preview list'       (@($pv | Where-Object { $_.Label -e
 # junction / symlink in place of a cache folder is skipped
 $lnkTarget = Join-Path $amdTmp 'elsewhere'; New-Item -ItemType Directory -Force -Path $lnkTarget | Out-Null
 [IO.File]::WriteAllBytes((Join-Path $lnkTarget 'precious.txt'), (New-Object byte[] 10))
-$linkOk = $false
-try { New-Item -ItemType SymbolicLink -Path (Join-Path $fakeLocal 'AMD/Dx9Cache') -Target $lnkTarget -ErrorAction Stop | Out-Null; $linkOk = $true } catch { }
+$linkKind = New-TestLink (Join-Path $fakeLocal 'AMD/Dx9Cache') $lnkTarget
+$linkOk = [bool]$linkKind
 if ($linkOk) { Check 'amd: linked cache folder skipped' (@(Get-AmdShaderCacheTargets | Where-Object { $_.Path -match 'Dx9Cache' }).Count -eq 0) }
+else { Skip 'amd: linked cache folder skipped' 'could create neither a symbolic link nor a junction here' }
 
 # Run the real cleanup with "in use" simulated on one file (Remove-Item throws for it).
 $script:Logged = @()
@@ -2119,6 +2187,7 @@ Check 'amd: cache folders kept'              ((Test-Path -LiteralPath $dx -PathT
 Check 'amd: in-use file skipped, kept'       ((Test-Path -LiteralPath (Join-Path $dx 'inuse.bin')) -and @($script:Logged | Where-Object { $_ -match '1 file in use was skipped' }).Count -eq 1)
 Check 'amd: AMD settings + look-alike untouched' ((Test-Path -LiteralPath (Join-Path $cn 'gmdb.blb')) -and (Test-Path -LiteralPath (Join-Path $old 'keep.bin')))
 if ($linkOk) { Check 'amd: link target untouched' (Test-Path -LiteralPath (Join-Path $lnkTarget 'precious.txt')) }
+else { Skip 'amd: link target untouched' 'could create neither a symbolic link nor a junction here' }
 Check 'cleanup message uses real plurals'    (@($script:Logged | Where-Object { $_ -match 'Shader caches: deleted \d+ files?, freed' }).Count -eq 1)
 ${function:Write-Info} = $saveWI; ${function:Write-Good} = $saveWG; ${function:Read-YesNo} = $saveYN; ${function:Assert-SafetyNet} = $saveSN; ${function:Add-FreedBytes} = $saveAF; ${function:Add-Action} = $saveAct
 $env:LOCALAPPDATA = $oldLocal; $env:USERPROFILE = $oldProf; $env:ProgramData = $oldPD
@@ -2303,6 +2372,7 @@ foreach ($v in @('APPDATA', 'LOCALAPPDATA', 'ProgramData', 'ProgramFiles', 'Prog
 $adSavedReports = $global:TK.Reports; $adSavedSession = $global:TK.Session; $adSavedActions = $global:TK.ActionsFile; $adSavedLog = $global:TK.Log
 $adSavedNever = $global:TK.PathNeverTouch
 try {
+    trap { Write-SuiteError $_; continue }
     $prof = Join-Path $adBase 'Users/sam'
     $ra = Join-Path $prof 'AppData/Roaming'; $la = Join-Path $prof 'AppData/Local'; $lp = Join-Path $la 'Programs'
     $pd = Join-Path $adBase 'ProgramData'; $pf = Join-Path $adBase 'Program Files'; $pf86 = Join-Path $adBase 'Program Files (x86)'
@@ -2362,9 +2432,10 @@ try {
     $null = New-AdFolder $ra 'Blorpco'                           # exact publisher of an installed app
     $null = New-AdFolder $la 'LockedApp'                         # a file in use
     $jt = New-AdFolder $ra 'HasLinkInside'; $tgt = New-AdFolder $adBase 'linktarget'
-    $canLink = $true
-    try { New-Item -ItemType SymbolicLink -Path (Join-Path $jt 'data/link') -Target $tgt -ErrorAction Stop | Out-Null } catch { $canLink = $false }
-    try { New-Item -ItemType SymbolicLink -Path (Join-Path $la 'LinkedTop') -Target $tgt -ErrorAction Stop | Out-Null } catch { $canLink = $false }
+    # $linkKinds says what was made: 'symlink', 'junction' or '' for each of the two links. $canLink is true only when both exist.
+    $linkKinds = @((New-TestLink (Join-Path $jt 'data/link') $tgt), (New-TestLink (Join-Path $la 'LinkedTop') $tgt))
+    $canLink = (@($linkKinds | Where-Object { $_ }).Count -eq 2)
+    $linkKind = $(if (-not $canLink) { 'none' } elseif (@($linkKinds | Select-Object -Unique).Count -eq 1) { $linkKinds[0] } else { 'mixed' })
 
     function Get-AppDataInstalledApps {
         @(
@@ -2384,9 +2455,13 @@ try {
     $lockFile = Join-Path $la 'LockedApp/data/blob.bin'
     $lock = [IO.File]::Open($lockFile, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
     $skipped = New-Object System.Collections.ArrayList
-    $treeBefore = (@(Get-ChildItem -LiteralPath $adBase -Recurse -Force | ForEach-Object { $_.FullName + '|' + $(if ($_.PSIsContainer) { '' } else { $_.Length }) + '|' + $_.LastWriteTimeUtc.Ticks }) | Sort-Object) -join "`n"
+    # The snapshot lists every entry. A file adds its size and last-write time. A folder adds only its path: Windows
+    # refreshes a folder's own modified time lazily, when the folder is next opened, so a pure read can change it on NTFS
+    # (the second Windows run saw exactly that) without anything inside having been written.
+    function Get-AdSnapshotLines { @(Get-ChildItem -LiteralPath $adBase -Recurse -Force | ForEach-Object { $_.FullName + '|' + $(if ($_.PSIsContainer) { 'dir' } else { [string]$_.Length + '|' + $_.LastWriteTimeUtc.Ticks }) } | Sort-Object) }
+    $treeBefore = (Get-AdSnapshotLines) -join "`n"
     $rows = @(Get-OldAppDataRows $skipped)
-    $treeAfter = (@(Get-ChildItem -LiteralPath $adBase -Recurse -Force | ForEach-Object { $_.FullName + '|' + $(if ($_.PSIsContainer) { '' } else { $_.Length }) + '|' + $_.LastWriteTimeUtc.Ticks }) | Sort-Object) -join "`n"
+    $treeAfter = (Get-AdSnapshotLines) -join "`n"
     $names = @($rows | ForEach-Object { $_.Name })
     function Get-SkipReason([string]$Name) { return [string](@($skipped | Where-Object { ($_ -split ': ', 2)[0] -match ('[\\/]' + [regex]::Escape($Name) + '$') }) | Select-Object -First 1) }
 
@@ -2400,7 +2475,9 @@ try {
     Check 'appdata: Program Files (x86) row list only'  ((Get-AdRow $rows 'OldBurner').ListOnly -and (Get-AdRow $rows 'OldBurner').Location -eq 'Program Files (x86)')
     Check 'appdata: AppData rows are tickable'          ((Get-AdRow $rows 'OldPhotoTool').Tickable -and (Get-AdRow $rows 'ZetaRender').Tickable)
     Check 'appdata: row has size/last used/location/why' ((Get-AdRow $rows 'OldPhotoTool').Bytes -ge 80MB -and (Get-AdRow $rows 'OldPhotoTool').LastUsed -eq $old.ToString('yyyy-MM-dd') -and (Get-AdRow $rows 'OldPhotoTool').Location -eq 'AppData (Roaming)' -and (Get-AdRow $rows 'OldPhotoTool').Why -match 'nothing in it has changed for 200 days')
-    Check 'appdata: exactly the 6 expected rows'        ($rows.Count -eq 6)
+        # Without links (no symlink or junction right), the HasLinkInside folder is a normal old folder and is listed too.
+    $expRows = $(if ($canLink) { 6 } else { 7 })
+    Check ('appdata: exactly the ' + $expRows + ' expected rows')  ($rows.Count -eq $expRows) { 'expected ' + $expRows + ' rows (links made: ' + $canLink + ', kind: ' + $linkKind + '), got ' + $rows.Count + ': ' + ($names -join ', ') }
     Check 'appdata: under 50 MB not shown'              ($names -notcontains 'TinyApp' -and (Get-SkipReason 'TinyApp') -match 'under 50 MB')
     Check 'appdata: deep recent file makes it too new'  ($names -notcontains 'DeepRecent' -and (Get-SkipReason 'DeepRecent') -match 'Used 7 days ago')
     foreach ($s in @('RpgSaved', 'RpgSaveGames', 'RpgSaves', 'RpgSavFile', 'ChatThing')) { Check ('appdata: saves at depth skipped: ' + $s) ($names -notcontains $s -and (Get-SkipReason $s) -match 'saves or profiles') }
@@ -2424,9 +2501,15 @@ try {
         Check 'appdata: link inside skipped'            ($names -notcontains 'HasLinkInside' -and (Get-SkipReason 'HasLinkInside') -match 'link')
         Check 'appdata: linked top folder skipped'      ($names -notcontains 'LinkedTop' -and (Get-SkipReason 'LinkedTop') -match 'link')
         Check 'appdata: link target untouched'          (Test-Path -LiteralPath (Join-Path $tgt 'data/blob.bin'))
-    } else { Check 'appdata: could create links for the test' $false }
+    } else { Skip 'appdata: link tests' 'could create neither a symbolic link nor a junction here' }
     $lock.Close()
-    Check 'appdata: nothing changed by the scan'        ($treeBefore -eq $treeAfter -and $treeBefore.Length -gt 1000 -and -not (Test-Path -LiteralPath $global:TK.Reports))
+    Check 'appdata: nothing changed by the scan'        ($treeBefore -eq $treeAfter -and $treeBefore.Length -gt 1000 -and -not (Test-Path -LiteralPath $global:TK.Reports)) {
+        $b = @($treeBefore -split "`n"); $a = @($treeAfter -split "`n")
+        $d = @(Compare-Object -ReferenceObject $b -DifferenceObject $a | ForEach-Object { $_.SideIndicator + ' ' + $_.InputObject })
+        'entries before/after: ' + $b.Count + '/' + $a.Count + '; snapshot length ' + $treeBefore.Length + '; Reports folder exists: ' + [bool](Test-Path -LiteralPath $global:TK.Reports)
+        'differences (<= before, => after): ' + $d.Count + $(if ($d.Count) { ' (all listed, one per line)' } else { ' (none)' })
+        $d
+    }
 
     # --- similar-name helper -----------------------------------------------
     $ctxS = [pscustomobject]@{ Words = @{ 'zeta' = 'Zeta Suite' }; Exact = @{ 'audacity' = 'installed app Audacity' }; Paths = @(); GameKeys = @(); Now = (Get-Date) }
@@ -2597,13 +2680,15 @@ try {
     [IO.File]::SetLastWriteTime((Join-Path $selfExe 'old/self.exe'), $old)
     $vSelf = Test-AppDataCandidate $selfExe (Get-AppDataContext)
     Check 'generic: a folder is not its own app'          ($vSelf.Ok)
-    if ($canLink) {
-        $lt = Join-Path $adBase 'exetarget'; New-AdExe (Join-Path $lt 'x.exe')
-        New-Item -ItemType Directory -Path (Join-Path $pf 'WidgetPro') -Force | Out-Null
-        New-Item -ItemType SymbolicLink -Path (Join-Path $pf 'WidgetPro/lnk') -Target $lt | Out-Null
+    # Its own link, made with the same symlink -> junction -> skip fallback; a failure here is a SKIP, never an error.
+    $lt = Join-Path $adBase 'exetarget'; New-AdExe (Join-Path $lt 'x.exe')
+    New-Item -ItemType Directory -Path (Join-Path $pf 'WidgetPro') -Force | Out-Null
+    $exeLinkKind = New-TestLink (Join-Path $pf 'WidgetPro/lnk') $lt
+    if ($exeLinkKind) {
         Check 'generic: exe search never follows links'   ((Test-AppDataCandidate $wp1 (Get-AppDataContext)).Ok)
-        Remove-Item -LiteralPath (Join-Path $pf 'WidgetPro/lnk') -Force; Remove-Item -LiteralPath (Join-Path $pf 'WidgetPro') -Recurse -Force
-    }
+        Remove-TestLink (Join-Path $pf 'WidgetPro/lnk')
+    } else { Skip 'generic: exe search never follows links' 'could create neither a symbolic link nor a junction here' }
+    Remove-Item -LiteralPath (Join-Path $pf 'WidgetPro') -Recurse -Force
     # Assetto Corsa (Steam app 244210) decides AcTools / ac-cef-layer.
     $act = New-AdFolder $la 'AcTools Content Manager'; $acc = New-AdFolder $la 'ac-cef-layer'
     $steamRoot = Join-Path $adBase 'SteamMock'; $lib2 = Join-Path $adBase 'SteamLib2'
@@ -2927,7 +3012,7 @@ Write-Host ('AD nahelp=' + [bool]((Get-AppDataHelpText) -match 'marked Needs adm
 `$script:worker = `$null; `$script:dialogs = @(); `$null = Show-AppDataDialog @(`$rows | Where-Object { `$_.NeedsAdmin })
 Write-Host ('AD naworker=' + [bool](`$null -ne `$script:worker) + ' ' + (`$script:dialogs -join ' | '))
 "@ | Set-Content -LiteralPath $adScript
-$adOut = (& (Get-Process -Id $PID).Path -NoProfile -File $adScript 2>&1 | Out-String)
+$adOut = (& (Get-Process -Id $PID).Path -NoProfile -File $adScript 2>&1 | Out-String -Width 4096)
 Remove-Item -LiteralPath $adScript -Force
 $adL = @($adOut -split "`r?`n" | Where-Object { $_ -like 'AD *' } | ForEach-Object { $_.Substring(3) })
 function AdLine([string]$Key) { return [string](@($adL | Where-Object { $_ -like ($Key + '=*') }) | Select-Object -First 1) }
@@ -2996,8 +3081,8 @@ Check '1.8 text menu: repair asks for the BEFORE report, check does not' ($libSr
 Check '1.8 text menu: mouse asks first, default No' ($libSrc.GamingCheck -match "Read-YesNo 'Optional: turn mouse acceleration off now\? \(can be undone\)' \`$false")
 
 # ---------- version strings ----------
-Check '3.6.1 Common version'         ($libSrc.Common -match "Version\s+= '3\.9\.0'")
-Check '2.9 README title + new sections' ($readme18 -match '^PC TUNE-UP TOOLKIT  v3\.9\.0' -and $readme18.IndexOf("WHAT'S NEW IN 2.8") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.8") -lt $readme18.IndexOf("WHAT'S NEW IN 2.7") -and $readme18.IndexOf("WHAT'S NEW IN 2.7") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.7") -lt $readme18.IndexOf("WHAT'S NEW IN 2.6") -and $readme18.IndexOf("WHAT'S NEW IN 2.6") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.6") -lt $readme18.IndexOf("WHAT'S NEW IN 2.5") -and $readme18.IndexOf("WHAT'S NEW IN 2.5") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.5") -lt $readme18.IndexOf("WHAT'S NEW IN 2.4") -and $readme18.IndexOf("WHAT'S NEW IN 2.4") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.4") -lt $readme18.IndexOf("WHAT'S NEW IN 2.3") -and $readme18.IndexOf("WHAT'S NEW IN 2.3") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.3") -lt $readme18.IndexOf("WHAT'S NEW IN 2.2") -and $readme18.IndexOf("WHAT'S NEW IN 2.2") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.2") -lt $readme18.IndexOf("WHAT'S NEW IN 2.1") -and $readme18.IndexOf("WHAT'S NEW IN 2.1") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.1") -lt $readme18.IndexOf("WHAT'S NEW IN 2.0") -and $readme18 -match "WHAT'S NEW IN 2\.0" -and $readme18.IndexOf("WHAT'S NEW IN 2.0") -lt $readme18.IndexOf("WHAT'S NEW IN 1.10") -and $readme18 -match "WHAT'S NEW IN 1\.10" -and $readme18.IndexOf("WHAT'S NEW IN 1.10") -lt $readme18.IndexOf("WHAT'S NEW IN 1.9") -and $readme18.IndexOf("WHAT'S NEW IN 1.9") -lt $readme18.IndexOf("WHAT'S NEW IN 1.8") -and $readme18.IndexOf("WHAT'S NEW IN 1.8") -lt $readme18.IndexOf("WHAT'S NEW IN 1.7"))
+Check '3.6.1 Common version'         ($libSrc.Common -match "Version\s+= '3\.9\.1'")
+Check '2.9 README title + new sections' ($readme18 -match '^PC TUNE-UP TOOLKIT  v3\.9\.1' -and $readme18.IndexOf("WHAT'S NEW IN 2.8") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.8") -lt $readme18.IndexOf("WHAT'S NEW IN 2.7") -and $readme18.IndexOf("WHAT'S NEW IN 2.7") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.7") -lt $readme18.IndexOf("WHAT'S NEW IN 2.6") -and $readme18.IndexOf("WHAT'S NEW IN 2.6") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.6") -lt $readme18.IndexOf("WHAT'S NEW IN 2.5") -and $readme18.IndexOf("WHAT'S NEW IN 2.5") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.5") -lt $readme18.IndexOf("WHAT'S NEW IN 2.4") -and $readme18.IndexOf("WHAT'S NEW IN 2.4") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.4") -lt $readme18.IndexOf("WHAT'S NEW IN 2.3") -and $readme18.IndexOf("WHAT'S NEW IN 2.3") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.3") -lt $readme18.IndexOf("WHAT'S NEW IN 2.2") -and $readme18.IndexOf("WHAT'S NEW IN 2.2") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.2") -lt $readme18.IndexOf("WHAT'S NEW IN 2.1") -and $readme18.IndexOf("WHAT'S NEW IN 2.1") -ge 0 -and $readme18.IndexOf("WHAT'S NEW IN 2.1") -lt $readme18.IndexOf("WHAT'S NEW IN 2.0") -and $readme18 -match "WHAT'S NEW IN 2\.0" -and $readme18.IndexOf("WHAT'S NEW IN 2.0") -lt $readme18.IndexOf("WHAT'S NEW IN 1.10") -and $readme18 -match "WHAT'S NEW IN 1\.10" -and $readme18.IndexOf("WHAT'S NEW IN 1.10") -lt $readme18.IndexOf("WHAT'S NEW IN 1.9") -and $readme18.IndexOf("WHAT'S NEW IN 1.9") -lt $readme18.IndexOf("WHAT'S NEW IN 1.8") -and $readme18.IndexOf("WHAT'S NEW IN 1.8") -lt $readme18.IndexOf("WHAT'S NEW IN 1.7"))
 Check '1.8 README documents the four features' ($readme18 -match 'CONNECTION CHECK \(READ-ONLY\)' -and $readme18 -match 'PAGE FILE CHECK' -and $readme18 -match 'Turn off mouse acceleration' -and $readme18 -match 'Repair Windows system files' -and $readme18 -match 'every box starts unticked')
 Check '1.8 README thresholds match the code' ($readme18 -match '3% lost pings' -and $global:TK.NetRouterLossPct -eq 3 -and $readme18 -match 'over 80 ms' -and $global:TK.NetNetAvgMs -eq 80 -and $readme18 -match 'over 150 ms is called' -and $global:TK.NetDnsSlowMs -eq 150 -and $readme18 -match 'under 4 GB' -and $global:TK.PageFileMinFixedMB -eq 4096 -and $readme18 -match 'under 3 GB or under 5% free' -and $readme18 -match '90% or more full')
 Check '1.8 README mouse defaults 1, 6 and 10' ($readme18 -match 'defaults are 1, 6 and 10' -and (($global:TK.MouseDefaults -join ',') -eq '1,6,10'))
@@ -3525,7 +3610,7 @@ Write-Host ('G18 repairres=' + (`$script:dialogs[-1] -replace "`r?`n", ' '))
 Show-RepairCheckResult ([pscustomobject]@{ Status = 'needs-admin' })
 Write-Host ('G18 repairadm=' + `$script:dialogs[-1])
 "@ | Set-Content -LiteralPath $g18Script -Encoding UTF8
-$g18Out = & (Join-Path $PSHOME 'pwsh') -NoProfile -File $g18Script 2>&1 | ForEach-Object { [string]$_ }
+$g18Out = & (Get-Process -Id $PID).Path -NoProfile -File $g18Script 2>&1 | ForEach-Object { [string]$_ }
 Remove-Item -LiteralPath $g18Script -Force -ErrorAction SilentlyContinue
 $g18L = @($g18Out | Where-Object { $_ -like 'G18 *' } | ForEach-Object { $_.Substring(4) })
 function G18([string]$Key) { return [string](@($g18L | Where-Object { $_ -like ($Key + '=*') })[0]) }
@@ -4600,6 +4685,7 @@ $wRoot = Join-Path ([IO.Path]::GetTempPath()) ('pctk210-welcome-' + [guid]::NewG
 New-Item -ItemType Directory -Path (Join-Path $wRoot 'Reports') -Force | Out-Null
 $oldReports = $global:TK.Reports
 try {
+    trap { Write-SuiteError $_; continue }
     $global:TK.Reports = Join-Path $wRoot 'Reports'
     Check '2.1 welcome: not seen at first' (-not (Test-WelcomeSeen))
     $ok = Set-WelcomeSeen
@@ -4619,7 +4705,9 @@ try {
     if (-not $onWindows) { & chmod 555 $ro }
     $e4 = $null; try { $r4 = Set-WelcomeSeen; $r4b = Test-WelcomeSeen } catch { $e4 = $_ }
     if (-not $onWindows) { & chmod 755 $ro }
-    Check '2.1 welcome: read-only Reports = not saved, shows again, no error' (-not $e4 -and -not $r4 -and -not $r4b)
+    # A read-only folder is made with chmod here; there is no equivalent that works for any Windows user, so it is skipped there.
+    if ($onWindows) { Skip '2.1 welcome: read-only Reports = not saved, shows again, no error' 'a read-only folder is made with chmod, not available on Windows' }
+    else { Check '2.1 welcome: read-only Reports = not saved, shows again, no error' (-not $e4 -and -not $r4 -and -not $r4b) }
     $dirFlag = Join-Path $wRoot 'odd'; New-Item -ItemType Directory -Path (Join-Path $dirFlag 'welcome-seen.txt') -Force | Out-Null
     $global:TK.Reports = $dirFlag
     $e5 = $null; try { $r5 = Set-WelcomeSeen; $r5b = Test-WelcomeSeen } catch { $e5 = $_ }
@@ -4713,7 +4801,7 @@ $savedEnv = @{ C = $env:COMPUTERNAME; U = $env:USERNAME; P = $env:USERPROFILE; D
     $script:shareTextFull = Get-ShareSummaryText $S21 $false -Full
     $script:shareRawFull = Get-ShareSummaryRaw $S21 $false -Full
     # 2.1 b3: same list as b2 (one CIM session + time limits must not drop any value)
-    . ([scriptblock]::Create(((Get-Content -Raw (Join-Path $PSScriptRoot 'share-secrets-b2.ps1')) -replace 'function Get-ShareSecrets', 'function Get-ShareSecretsB2')))
+    . ([scriptblock]::Create(((Get-Content -Raw (Join-Path $PSScriptRoot 'share-secrets-reference-2.1.ps1')) -replace 'function Get-ShareSecrets', 'function Get-ShareSecretsB2')))
     $key = { param($l) (@($l | ForEach-Object { $_.Kind + '|' + $_.Value }) | Sort-Object) -join "`n" }
     $script:b2Key = & $key @(Get-ShareSecretsB2)
     $script:b3Key = & $key $sec
@@ -4733,7 +4821,7 @@ $leaksFull += @(@('0A1B2C3D4E5F', '1A2B-3C4D', '8a2e:370:7334', 'fe80', '192.168
 Check '2.1 share: the raw text really had every planted value' (@($plant.Values | Where-Object { ([string]$script:shareRawFull).IndexOf([string]$_, [StringComparison]::OrdinalIgnoreCase) -lt 0 }).Count -eq 0)
 Check '2.1 share: no planted value survives (PC, user, serials, MACs, IPs, SSIDs, drive serials, email)' ($leaks.Count -eq 0 -and $leaksFull.Count -eq 0)
 if ($leaks.Count -or $leaksFull.Count) { Write-Host ('      leaked short: ' + ($leaks -join ' | ') + '  full: ' + ($leaksFull -join ' | ')) }
-Check '2.1 share: header is the first line, exact' ((($st21 -split "`r`n")[0] -eq 'Made by PC Tune-up Toolkit v3.9.0, nothing was changed to make this.') -and (($st21Full -split "`r`n")[0] -eq 'Made by PC Tune-up Toolkit v3.9.0, nothing was changed to make this.'))
+Check '2.1 share: header is the first line, exact' ((($st21 -split "`r`n")[0] -eq 'Made by PC Tune-up Toolkit v3.9.1, nothing was changed to make this.') -and (($st21Full -split "`r`n")[0] -eq 'Made by PC Tune-up Toolkit v3.9.1, nothing was changed to make this.'))
 Check '2.1 share: every kind of secret was collected' (@(@('PC name', 'user', 'serial', 'drive serial', 'MAC', 'network name') | Where-Object { $script:shareSecKinds -notcontains $_ }).Count -eq 0)
 Check '2.1 share: placeholders show what was hidden' ($st21Full -match '\[PC name hidden\]' -and $st21Full -match '\[user hidden\]' -and $st21Full -match '\[serial hidden\]' -and $st21Full -match '\[drive serial hidden\]' -and $st21Full -match '\[MAC hidden\]' -and $st21Full -match '\[IP hidden\]' -and $st21Full -match '\[network name hidden\]' -and $st21Full -match '\[email hidden\]' -and (($st21 -notmatch '\[PC name hidden\]') -or ($st21 -match '\[PC name hidden\]')) )
 Check '2.1 share: useful facts stay (Windows, CPU, GPU + driver version, RAM, drive, times)' ($st21 -match 'Microsoft Windows 11 Pro 24H2 \(build 26100\.2314\)' -and $st21 -match 'AMD Ryzen 7 5700X' -and $st21 -match 'NVIDIA GeForce RTX 3060, driver 31\.0\.15\.3623' -and $st21 -match 'Memory: 32 GB' -and $st21 -match 'Drive C: SSD' -and $st21 -match '12:30:45' -and $st21 -match '2026-11-18 21:30:45' -and $st21Full -match 'Results:')
@@ -4762,6 +4850,7 @@ Check '2.1 share scrubber: longest value first' ($p3 -eq 'serial [drive serial h
 $shDir = Join-Path ([IO.Path]::GetTempPath()) ('pctk210-share-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $shDir -Force | Out-Null
 try {
+    trap { Write-SuiteError $_; continue }
     $sp = Save-ShareSummary $st21 $shDir
     Check '2.1 share: saved as shareable-summary_*.txt, same text' ($sp -and (Split-Path -Leaf $sp) -match '^shareable-summary_\d{4}-\d{2}-\d{2}_\d{4}\.txt$' -and (Get-Content -Raw -LiteralPath $sp) -eq $st21)
     Check '2.1 share: missing folder / inside zip = not saved, no error' ((Save-ShareSummary 'x' (Join-Path $shDir 'nope')) -eq '' -and (Save-ShareSummary 'x' 'C:\Users\a\AppData\Local\Temp\Temp1_pc.zip\Reports') -eq '')
@@ -4877,7 +4966,7 @@ Check '2.1 audit: every event-log "no events" check also uses the error id' ($ev
 
 # ---------- versions, README, design note ----------
 Check '2.1 README: WHAT''S NEW IN 2.1 covers all four' ((Get-SrcSection $readme210 "WHAT'S NEW IN 2.1" "WHAT'S NEW IN 2.0") -match 'Welcome screen' -and (Get-SrcSection $readme210 "WHAT'S NEW IN 2.1" "WHAT'S NEW IN 2.0") -match 'Shareable summary' -and (Get-SrcSection $readme210 "WHAT'S NEW IN 2.1" "WHAT'S NEW IN 2.0") -match 'Non-English Windows' -and (Get-SrcSection $readme210 "WHAT'S NEW IN 2.1" "WHAT'S NEW IN 2.0") -match '200,000 files')
-Check '2.1 README: sections + header wording, ASCII only' ($readme210 -match 'WELCOME SCREEN' -and $readme210 -match 'SHAREABLE SUMMARY \(READ-ONLY\)' -and $readme210 -match 'NON-ENGLISH WINDOWS' -and ($readme210 -replace '\s+', ' ') -match [regex]::Escape('"Made by PC Tune-up Toolkit v3.8.0, nothing was changed to make this."') -and $readme210 -match 'text menu item 41' -and -not ($readme210 -match '[^\x00-\x7F]'))
+Check '2.1 README: sections + header wording, ASCII only' ($readme210 -match 'WELCOME SCREEN' -and $readme210 -match 'SHAREABLE SUMMARY \(READ-ONLY\)' -and $readme210 -match 'NON-ENGLISH WINDOWS' -and ($readme210 -replace '\s+', ' ') -match [regex]::Escape('"Made by PC Tune-up Toolkit v3.9.1, nothing was changed to make this."') -and $readme210 -match 'text menu item 41' -and -not ($readme210 -match '[^\x00-\x7F]'))
 Check '2.1 changed libs + GUI are ASCII, no DirectX writes' (-not (($src210.Values -join '') + $gui210 + $main210 -match '[^\x00-\x7F]') -and (($src210.Report -split 'function Get-ShareHeader')[1] + ($src210.Common -split 'first-run welcome')[1]) -notmatch 'DirectX|UserGpuPreferences')
 # ---------- 2.1 b1 hardware pass fixes ----------
 $Sdup = [pscustomobject]@{ TakenAt = 'x'; Health = @((New-HealthRow 'Recent crashes' 'Good' 'old row'), (New-HealthRow 'Drive health' 'Good' 'old drive row'), (New-HealthRow 'Devices' 'Good' 'ok')); Crashes = $null; DriveHealth = @() }
@@ -4913,7 +5002,9 @@ $wk = @{
 Check '2.1b2 wake: desktop-like list = "8 devices can wake the PC (mostly mice and keyboards)."' ((Get-WakeDeviceSummary $wk.desk) -eq '8 devices can wake the PC (mostly mice and keyboards).')
 Check '2.1b2 wake: all one kind / one device' ((Get-WakeDeviceSummary $wk.mice) -eq '2 devices can wake the PC (all mice).' -and (Get-WakeDeviceSummary $wk.one) -eq '1 device can wake the PC (a mouse).')
 Check '2.1b2 wake: honest when names do not say the kind' ((Get-WakeDeviceSummary $wk.unknown) -eq '2 devices can wake the PC (what kind is not clear from the device names).' -and (Get-WakeDeviceSummary $wk.half) -eq '4 devices can wake the PC (what kind is not clear for most of them from the device names).')
-Check '2.1b2 wake: a real mix is listed, a clear majority says "mostly"' ((Get-WakeDeviceSummary $wk.mix) -eq '3 devices can wake the PC (a mix: 1 mouse, 1 network adapter, 1 game controller).' -and (Get-WakeDeviceSummary $wk.net) -eq '5 devices can wake the PC (mostly network adapters).' -and (Get-WakeDeviceSummary @()) -eq 'No devices are allowed to wake the PC.')
+$mixWant = '3 devices can wake the PC (a mix: 1 game controller, 1 mouse, 1 network adapter).'   # equal counts are listed by kind name, so the order is the same on 5.1 and 7
+$netWant = '5 devices can wake the PC (mostly network adapters).'
+Check '2.1b2 wake: a real mix is listed, a clear majority says "mostly"' ((Get-WakeDeviceSummary $wk.mix) -eq $mixWant -and (Get-WakeDeviceSummary $wk.net) -eq $netWant -and (Get-WakeDeviceSummary @()) -eq 'No devices are allowed to wake the PC.') { 'mix: got [' + (Get-WakeDeviceSummary $wk.mix) + '] expected [' + $mixWant + ']'; 'majority: got [' + (Get-WakeDeviceSummary $wk.net) + '] expected [' + $netWant + ']'; 'empty: got [' + (Get-WakeDeviceSummary @()) + '] expected [No devices are allowed to wake the PC.]' }
 # admin hint removal
 Check '2.1b2 hint removed from card text (incl. "For a full check ...:" lead-in)' ((Remove-ShareAdminHint ('Wear: not read (needs admin). For a full check of wear and errors: ' + $global:TK.NeedsAdminHow)) -eq 'Wear: not read (needs admin).' -and (Remove-ShareAdminHint ('Not checked. ' + $global:TK.NeedsAdminHow + ' No battery.')) -eq 'Not checked. No battery.')
 # realistic stand-in snapshot (non-admin desktop, like a typical PC)
@@ -5036,7 +5127,12 @@ Check ('2.1b3 wake kinds: ' + $kindCases.Count + ' real device names') ($kindBad
 if ($kindBad.Count) { Write-Host ('      wrong: ' + ($kindBad -join ' | ')) }
 Check '2.1b3 wake kinds: system controller is not a game controller; Xbox pad is not a network adapter' ((Get-WakeDeviceKind 'HID-compliant system controller') -ne 'controller' -and (Get-WakeDeviceKind 'Xbox Wireless Controller') -eq 'controller')
 Check '2.1b3 wake summary: desktop-like list still "mostly mice and keyboards"' ((Get-WakeDeviceSummary $wk.desk) -eq '8 devices can wake the PC (mostly mice and keyboards).')
-Check '2.1b3 wake summary: Xbox pad + mouse + Ethernet = a mix with a game controller' ((Get-WakeDeviceSummary @('Xbox Wireless Controller', 'HID-compliant mouse', 'Realtek PCIe GbE Family Controller')) -eq '3 devices can wake the PC (a mix: 1 mouse, 1 network adapter, 1 game controller).')
+$xbWant = '3 devices can wake the PC (a mix: 1 game controller, 1 mouse, 1 network adapter).'
+$xbGot = Get-WakeDeviceSummary @('Xbox Wireless Controller', 'HID-compliant mouse', 'Realtek PCIe GbE Family Controller')
+Check '2.1b3 wake summary: Xbox pad + mouse + Ethernet = a mix with a game controller' ($xbGot -eq $xbWant) { 'got [' + $xbGot + '] expected [' + $xbWant + ']' }
+# Equal counts are ordered by kind name, whatever the PowerShell version (Sort-Object does not promise to keep the input order for ties).
+$tieGot = Get-WakeDeviceSummary @('Realtek PCIe GbE Family Controller', 'HID-compliant mouse', 'Xbox Wireless Controller', 'Logitech G502 HERO Gaming Mouse', 'Intel(R) Ethernet Connection I219-V', 'Xbox One Controller')
+Check '3.9.1 wake summary: equal counts are listed in kind-name order, not input order' ($tieGot -eq '6 devices can wake the PC (a mix: 2 game controllers, 2 mice, 2 network adapters).') { 'got [' + $tieGot + ']' }
 $cardX = (Get-SleepPowerCard ([pscustomobject]@{ TakenAt = ''; IsAdmin = $false; LastWake = $spB2.LastWake; WakeTimers = $spB2.WakeTimers; WakeArmed = [pscustomobject]@{ Status = 'OK'; Items = @('Xbox Wireless Controller', 'HID-compliant system controller'); Error = '' }; Requests = $spB2.Requests; Battery = $spB2.Battery })).Text
 Check '2.1b3 window card: Xbox pad no longer gets the wake-on-LAN advice' ($cardX -notmatch 'wake-on-LAN')
 
@@ -5225,7 +5321,7 @@ Check '2.2 nothing else calls the time server' ($allSrc220 -notmatch 'Measure-Cl
     Check '2.2 compare: 0.3 s = Good, "clock is right"' ((Invoke-TimeCompare 6>$null 3>$null).Text -eq 'The clock is right (less than 1 second off).')
 }
 Check '2.2 compare is unticked, not admin, in step defs before clock sync' ($gui220 -match "@\{ Key = 'timecompare'; Title = 'Compare clock with internet time \(optional\)'; Sub = \`$v22\.CompareSub; On = \`$false \}" -and $keys220.IndexOf('timecompare') -ge 0 -and $keys220.IndexOf('timecompare') -eq $keys220.IndexOf('timesync') - 1)
-Check '2.2 b2 README: 2.1 promise sentence kept + the clock clause' ($readme220.Replace("`r`n", "`n").Contains("install other programs. The only online steps are optional: a Windows`nUpdate check, the connection check (pings and two name lookups), and`nWindows' own file repair (DISM may fetch clean Windows files from`nWindows Update). You can skip all of them. The health check never`ngoes online; the optional ticked `"Compare clock with internet time`"`nand `"Sync the clock now`" do (they ask a time server).") -and $readme220 -notmatch 'asks time\.windows\.com \(the')
+Check '2.2 b2 README: 2.1 promise sentence kept + the clock clause' ($readme220.Replace("`r`n", "`n").Contains("install other programs. The only online steps are optional: a Windows`nUpdate check, the connection check (20 pings each to your router, 1.1.1.1, 8.8.8.8`nand www.microsoft.com, plus two name lookups of www.microsoft.com), the`nclock comparison and clock sync (they ask a time server), the Defender`nquick scan (Defender's own cloud protection may contact Microsoft), and`nWindows' own file repair (DISM may fetch clean Windows files from`nWindows Update). You can skip all of them. The health check never`ngoes online by itself. The full list is under REQUIREMENTS below.") -and $readme220 -notmatch 'asks time\.windows\.com \(the')
 & {
     $script:calls220 = @()
     function Get-RegBaseKey { param($P, [ref]$S) $S.Value = 'x'; return [pscustomobject]@{} | Add-Member -MemberType ScriptMethod -Name OpenSubKey -Value { param($a, $b) $k = [pscustomobject]@{}; $k | Add-Member -MemberType ScriptMethod -Name GetValueNames -Value { @('Type') }; $k | Add-Member -MemberType ScriptMethod -Name GetValue -Value { param($n, $dv, $o) 'NTP' }; $k | Add-Member -MemberType ScriptMethod -Name GetValueKind -Value { param($n) 'String' }; $k | Add-Member -MemberType ScriptMethod -Name Close -Value { }; return $k } -PassThru }
@@ -5351,6 +5447,7 @@ Check '2.2 field shape: Info, 3 Store apps, no Windows-update alarm' ($ruN2.Leve
 # ---------- 2.2 (field finding): jobs made under another PC name are named, never offered ----------
 $opRoot = Join-Path ([IO.Path]::GetTempPath()) ('pctk220op-' + [guid]::NewGuid().ToString('N'))
 try {
+    trap { Write-SuiteError $_; continue }
     $env:COMPUTERNAME = 'TEST-PC'
     $global:TK.Reports = $opRoot
     foreach ($n in 'TEST-OLD-PC_2026-11-10_1703', 'TEST-PC_2026-11-12_0345', 'OTHER_2026-11-01_1000', 'self-test') { New-Item -ItemType Directory -Path (Join-Path $opRoot $n) -Force | Out-Null }
@@ -5365,7 +5462,7 @@ try {
     & {
         function Read-YesNo { return $false }
         function Show-RestorePointHelp { }
-        $o = (Invoke-Undo 6>&1 3>&1 | Out-String)
+        $o = (Invoke-Undo 6>&1 3>&1 | Out-String -Width 4096)
         Check '2.2 text undo names the other-PC job, offers nothing' ($o -match 'Not offered: TEST-OLD-PC_2026-11-10_1703 has 2 recorded changes made on a PC named TEST-OLD-PC' -and $o -match 'No undo records found for this PC')
     }
 } finally { Remove-Item -LiteralPath $opRoot -Recurse -Force -ErrorAction SilentlyContinue }
@@ -5422,6 +5519,7 @@ Check '2.2 USB change never touches the battery value' ($upk220 -notmatch 'setdc
 $usbRoot = Join-Path ([IO.Path]::GetTempPath()) ('pctk220usb-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $usbRoot -Force | Out-Null
 try {
+    trap { Write-SuiteError $_; continue }
     $env:COMPUTERNAME = 'TESTPC'
     $global:TK.Reports = $usbRoot
     $ujob = Join-Path $usbRoot 'TESTPC_2026-11-18_2100'
@@ -5530,6 +5628,7 @@ Check '2.2 undo totals: empty = plain sentence' ((Get-UndoCentreTotals @() $fals
 $urRoot = Join-Path ([IO.Path]::GetTempPath()) ('pctk220undo-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $urRoot -Force | Out-Null
 try {
+    trap { Write-SuiteError $_; continue }
     $env:COMPUTERNAME = 'TESTPC'
     $global:TK.Reports = $urRoot
     $ujob2 = Join-Path $urRoot 'TESTPC_2026-11-18_2110'
@@ -5543,7 +5642,7 @@ try {
         function Show-RestorePointHelp { }
         Save-Json @([pscustomobject]@{ Id = '1'; Type = 'RegistryDword'; Key = 'HKCU:\Software\X'; Label = 'HKCU one'; Time = 't'; Reverted = $false }, [pscustomobject]@{ Id = '2'; Type = 'FastStartup'; Label = 'Fast Startup'; Time = 't'; Reverted = $false }) $global:TK.UndoFile
         Save-Json @([pscustomobject]@{ Time = 't'; Category = 'Uninstall'; What = 'Uninstalled X'; HowToUndo = 'Cannot be undone.' }) $global:TK.ActionsFile
-        $out = (Invoke-Undo 6>&1 3>&1 | Out-String)
+        $out = (Invoke-Undo 6>&1 3>&1 | Out-String -Width 4096)
         $after = @(Read-Json $global:TK.UndoFile)
         Check '2.2 text undo (not admin): HKCU undone, Fast Startup left with a clear line' (($script:undone220 -join ',') -eq 'RegistryDword' -and $after[0].Reverted -and -not $after[1].Reverted -and $out -match 'Not undone \(needs admin\): Fast Startup')
         Check '2.2 text undo: list marks Needs admin and shows what cannot be undone' ($out -match 'Fast Startup   \(t\)   \[Needs admin\]' -and $out -match "Uninstalled X   \[Can't be undone\]")
@@ -5622,6 +5721,7 @@ catch { Write-Host ('G22 result=error ' + $_.Exception.Message) }
 $g22Body = $g22Body.Replace('@@LIB@@', $d).Replace('@@GUI@@', (Join-Path $root220 'Gui.ps1'))
 Set-Content -LiteralPath $g22Script -Value $g22Body -Encoding UTF8
 try {
+    trap { Write-SuiteError $_; continue }
     $p22 = (Get-Process -Id $PID).Path
     $g22Out = @(& $p22 -NoProfile -File $g22Script 2>&1 | ForEach-Object { [string]$_ })
 } finally { Remove-Item -LiteralPath $g22Script -Force -ErrorAction SilentlyContinue }
@@ -5745,6 +5845,7 @@ Check 'b2 startup undo: HKLM startup item needing admin is not counted as separa
 # Window bridge: bare id never undoes a startup record; confirmed id does
 $suRoot = Join-Path ([IO.Path]::GetTempPath()) ('pctk220su-' + [guid]::NewGuid().ToString('N'))
 try {
+    trap { Write-SuiteError $_; continue }
     New-Item -ItemType Directory $suRoot -Force | Out-Null
     $global:TK.UndoFile = Join-Path $suRoot 'undo.json'; $global:TK.ActionsFile = Join-Path $suRoot 'actions.json'
     $ugBody = ((($gbB2 -split '(?m)^function Undo-GuiEntries')[1]) -split '(?m)^# -{10}')[0]
@@ -5765,6 +5866,7 @@ Check 'b2 window "Undo changes" runs Invoke-Undo -SkipStartup' ($gbB2 -match "'u
 # Text undo: startup asked one by one (default No), never in "all"; -SkipStartup never undoes it
 $suRoot2 = Join-Path ([IO.Path]::GetTempPath()) ('pctk220su2-' + [guid]::NewGuid().ToString('N'))
 try {
+    trap { Write-SuiteError $_; continue }
     $env:COMPUTERNAME = 'TESTPC'
     $global:TK.Reports = $suRoot2
     $sj = Join-Path $suRoot2 'TESTPC_2026-11-18_2210'; New-Item -ItemType Directory $sj -Force | Out-Null
@@ -5782,7 +5884,7 @@ try {
             function Read-YesNo { param([string]$Question, [bool]$Default = $false) $script:suAsked += $Question; if ($null -eq $script:suAns) { return $true }; if ($script:suAns.ContainsKey($Question)) { return [bool]$script:suAns[$Question] }; return $Default }
             Save-Json @($suA, $suT, $suR) $global:TK.UndoFile
             Save-Json @() $global:TK.ActionsFile
-            $o = (Invoke-Undo -SkipStartup:([bool]$case.Skip) 6>&1 3>&1 | Out-String)
+            $o = (Invoke-Undo -SkipStartup:([bool]$case.Skip) 6>&1 3>&1 | Out-String -Width 4096)
             Check ('b2 text undo (' + $case.Name + '): undone = ' + $case.Want) ((($script:suDone2 | Sort-Object) -join ',') -eq $case.Want)
             if (-not $case.Skip) { Check ('b2 text undo (' + $case.Name + '): warning shown for each startup item, asked one by one') ($o -match 'This turns Some Tool back on at Windows startup\.' -and $o -match 'This turns Updater Logon back on at Windows startup\.' -and @($script:suAsked | Where-Object { $_ -like 'Turn * back on at Windows startup?' }).Count -eq 2) }
             else { Check 'b2 window undo all: startup items named, not undone, no startup question' ($o -match 'Not undone: Startup: Some Tool\. This turns Some Tool back on at Windows startup\. Tick it on its own in the undo centre' -and @($script:suAsked | Where-Object { $_ -like 'Turn *' }).Count -eq 0) }
@@ -5795,7 +5897,7 @@ try {
         function Test-IsAdmin { return $true }
         function Show-RestorePointHelp { }
         Save-Json @($suA) $global:TK.UndoFile
-        $o = (Invoke-Undo 6>&1 3>&1 | Out-String)
+        $o = (Invoke-Undo 6>&1 3>&1 | Out-String -Width 4096)
         Check 'b2 text undo: startup question defaults to No; Enter leaves it off' (($script:suAsked -join ';') -eq 'Turn Some Tool back on at Windows startup?|False' -and $o -match 'Left off: Some Tool still does not start with Windows\.' -and -not (@(Read-Json $global:TK.UndoFile))[0].Reverted)
     }
 } finally { Remove-Item -LiteralPath $suRoot2 -Recurse -Force -ErrorAction SilentlyContinue }
@@ -5992,8 +6094,8 @@ foreach ($pair in @(@('Gui.ps1', $gui240), @('Main.ps1', $main240), @('README.tx
     Check ('2.4 ' + $pair[0] + ' is ASCII') (-not ($pair[1] -match '[^\x00-\x7F]'))
 }
 
-Check '3.5.0 version and README What''s New' ($global:TK.Version -eq '3.9.0' -and $readme240 -match '^PC TUNE-UP TOOLKIT  v3\.9\.0' -and $readme240 -match "WHAT'S NEW IN 3.5" -and $readme240.IndexOf("WHAT'S NEW IN 3.5") -lt $readme240.IndexOf("WHAT'S NEW IN 3.4") -and $readme240 -match "WHAT'S NEW IN 3.4" -and $readme240.IndexOf("WHAT'S NEW IN 3.4") -lt $readme240.IndexOf("WHAT'S NEW IN 3.3") -and $readme240 -match "WHAT'S NEW IN 3.3" -and $readme240.IndexOf("WHAT'S NEW IN 3.3") -lt $readme240.IndexOf("WHAT'S NEW IN 3.2") -and $readme240 -match "WHAT'S NEW IN 3\.1" -and $readme240 -match "WHAT'S NEW IN 3\.0" -and $readme240.IndexOf("WHAT'S NEW IN 3.1") -lt $readme240.IndexOf("WHAT'S NEW IN 3.0") -and $readme240 -match "WHAT'S NEW IN 2\.9" -and $readme240 -match "WHAT'S NEW IN 2\.8" -and $readme240 -match "WHAT'S NEW IN 2\.7" -and $readme240 -match "WHAT'S NEW IN 2\.6" -and $readme240 -match "WHAT'S NEW IN 2\.5" -and $readme240 -match "WHAT'S NEW IN 2\.4" -and $readme240 -match 'Runs on your next restart\. You restart yourself' -and $readme240 -match 'never changes SMBv2, SMBv3, or SMB signing' -and $readme240 -match 'no Wi-Fi adapter' -and $readme240 -match 'Start-MpScan -ScanType QuickScan')
-Check '2.4 share header example is current version' (($readme240 -replace '\s+', ' ') -match [regex]::Escape('"Made by PC Tune-up Toolkit v3.8.0, nothing was changed to make this."'))
+Check '3.5.0 version and README What''s New' ($global:TK.Version -eq '3.9.1' -and $readme240 -match '^PC TUNE-UP TOOLKIT  v3\.9\.1' -and $readme240 -match "WHAT'S NEW IN 3.5" -and $readme240.IndexOf("WHAT'S NEW IN 3.5") -lt $readme240.IndexOf("WHAT'S NEW IN 3.4") -and $readme240 -match "WHAT'S NEW IN 3.4" -and $readme240.IndexOf("WHAT'S NEW IN 3.4") -lt $readme240.IndexOf("WHAT'S NEW IN 3.3") -and $readme240 -match "WHAT'S NEW IN 3.3" -and $readme240.IndexOf("WHAT'S NEW IN 3.3") -lt $readme240.IndexOf("WHAT'S NEW IN 3.2") -and $readme240 -match "WHAT'S NEW IN 3\.1" -and $readme240 -match "WHAT'S NEW IN 3\.0" -and $readme240.IndexOf("WHAT'S NEW IN 3.1") -lt $readme240.IndexOf("WHAT'S NEW IN 3.0") -and $readme240 -match "WHAT'S NEW IN 2\.9" -and $readme240 -match "WHAT'S NEW IN 2\.8" -and $readme240 -match "WHAT'S NEW IN 2\.7" -and $readme240 -match "WHAT'S NEW IN 2\.6" -and $readme240 -match "WHAT'S NEW IN 2\.5" -and $readme240 -match "WHAT'S NEW IN 2\.4" -and $readme240 -match 'Runs on your next restart\. You restart yourself' -and $readme240 -match 'never changes SMBv2, SMBv3, or SMB signing' -and $readme240 -match 'no Wi-Fi adapter' -and $readme240 -match 'Start-MpScan -ScanType QuickScan')
+Check '2.4 share header example is current version' (($readme240 -replace '\s+', ' ') -match [regex]::Escape('"Made by PC Tune-up Toolkit v3.9.1, nothing was changed to make this."'))
 Check '2.4 text menu 51-54' ($main240 -match "Write-Info '51\. Memory Diagnostic" -and $main240 -match "Write-Info '52\. SMBv1" -and $main240 -match "Write-Info '53\. Optimize hard drives" -and $main240 -match "Write-Info '54\. Wireless network report" -and $main240 -match "'51' \{ Show-MemDiagText" -and $main240 -match "'52' \{ Assert-BeforeReport; Show-Smbv1Text" -and $main240 -match "'53' \{ Assert-BeforeReport; Show-HddOptimizeText" -and $main240 -match "'54' \{ Show-WifiReportText")
 Check '2.4 window loads Maint (UI and worker)' ($gui240 -match "'OneDrive', 'SystemSafety', 'Upkeep', 'Support', 'Maint', 'Devices', 'Protect', 'JobState', 'BackupSignin', 'Workplace', 'Visit'\)\) \{" -and $gui240 -match "'OneDrive', 'SystemSafety', 'Upkeep', 'Support', 'Maint', 'Devices', 'Protect', 'JobState', 'BackupSignin', 'Workplace', 'Visit', 'GuiBridge'\)\)")
 Check '2.9 self-test ids are in StIds' ($gui240 -match "'v240', 'picker240', 'smb240', 'v250', 'devices250', 'windowed250', 'v260', 'camera260', 'protect260', 'usability260', 'resume270', 'healthcap270', 'compare270', 'backup280', 'activation280', 'signin280', 'preview290', 'comparelast290', 'battery290', 'workplace290', 'contrast300', 'firstrun300', 'prefs310', 'report310', 'whatsnew310', 'admin310', 'simple311', 'labels320', 'fixall320', 'results320', 'progress320', 'undo320', 'dark320', 'advanced320', 'labels330', 'wording330', 'needs330', 'tempprofile330', 'backup340', 'folders340', 'updates340', 'limited340', 'simple350', 'gaming350', 'fixit350', 'usb350', 'checkup360', 'cleanup361', 'visit380', 'since380', 'handoff380', 'neverpack380', 'backup380', 'protected380', 'cards380', 'darkoff380', 'neverfail380'\)" -and ($gui240 -split 'StIds = @\(')[1].Substring(0,4000) -match 'compare270')
@@ -6345,7 +6447,7 @@ $upk260 = Get-Content -LiteralPath (Join-Path $lib260 'Upkeep.ps1') -Raw
 $rep260 = Get-Content -LiteralPath (Join-Path $lib260 'Report.ps1') -Raw
 $com260 = Get-Content -LiteralPath (Join-Path $lib260 'Common.ps1') -Raw
 
-Check '2.6 version strings still present under 3.5.0' ($global:TK.Version -eq '3.9.0' -and $readme260 -match '^PC TUNE-UP TOOLKIT  v3\.9\.0' -and $readme260 -match "WHAT'S NEW IN 3\.1" -and $readme260 -match "WHAT'S NEW IN 3\.0" -and $readme260.IndexOf("WHAT'S NEW IN 3.1") -lt $readme260.IndexOf("WHAT'S NEW IN 3.0") -and $readme260 -match "WHAT'S NEW IN 2\.9" -and $readme260 -match "WHAT'S NEW IN 2\.8" -and $readme260 -match "WHAT'S NEW IN 2\.7" -and $readme260 -match "WHAT'S NEW IN 2\.6" -and ($readme260.IndexOf("WHAT'S NEW IN 2.8") -lt $readme260.IndexOf("WHAT'S NEW IN 2.7")) -and ($readme260.IndexOf("WHAT'S NEW IN 2.7") -lt $readme260.IndexOf("WHAT'S NEW IN 2.6")) -and ($readme260.IndexOf("WHAT'S NEW IN 2.6") -lt $readme260.IndexOf("WHAT'S NEW IN 2.5")))
+Check '2.6 version strings still present under 3.5.0' ($global:TK.Version -eq '3.9.1' -and $readme260 -match '^PC TUNE-UP TOOLKIT  v3\.9\.1' -and $readme260 -match "WHAT'S NEW IN 3\.1" -and $readme260 -match "WHAT'S NEW IN 3\.0" -and $readme260.IndexOf("WHAT'S NEW IN 3.1") -lt $readme260.IndexOf("WHAT'S NEW IN 3.0") -and $readme260 -match "WHAT'S NEW IN 2\.9" -and $readme260 -match "WHAT'S NEW IN 2\.8" -and $readme260 -match "WHAT'S NEW IN 2\.7" -and $readme260 -match "WHAT'S NEW IN 2\.6" -and ($readme260.IndexOf("WHAT'S NEW IN 2.8") -lt $readme260.IndexOf("WHAT'S NEW IN 2.7")) -and ($readme260.IndexOf("WHAT'S NEW IN 2.7") -lt $readme260.IndexOf("WHAT'S NEW IN 2.6")) -and ($readme260.IndexOf("WHAT'S NEW IN 2.6") -lt $readme260.IndexOf("WHAT'S NEW IN 2.5")))
 Check '2.6 window loads Protect after Devices (UI and worker)' ($gui260 -match "'Maint', 'Devices', 'Protect', 'JobState', 'BackupSignin', 'Workplace', 'Visit'\)\) \{" -and $gui260 -match "'Maint', 'Devices', 'Protect', 'JobState', 'BackupSignin', 'Workplace', 'Visit', 'GuiBridge'\)\)")
 Check '2.6 text menu has 59-61' ($main260 -match "Write-Info '59\. Restartable apps" -and $main260 -match "Write-Info '60\. Device encryption" -and $main260 -match "Write-Info '61\. Camera" -and $main260 -match "'59' \{ Show-RestartableAppsText" -and $main260 -match "'60' \{ Show-DeviceEncryptionText" -and $main260 -match "'61' \{ Show-CameraText")
 
@@ -6474,7 +6576,7 @@ $gb270 = [IO.File]::ReadAllText((Join-Path $lib270 'GuiBridge.ps1'))
 $sp270 = [IO.File]::ReadAllText((Join-Path $lib270 'Space.ps1'))
 $rp270 = [IO.File]::ReadAllText((Join-Path $lib270 'Report.ps1'))
 
-Check '2.7 version and What''s New still present under 3.5.0' ($global:TK.Version -eq '3.9.0' -and $readme270 -match '^PC TUNE-UP TOOLKIT  v3\.9\.0' -and $readme270.IndexOf("WHAT'S NEW IN 3.1") -ge 0 -and $readme270.IndexOf("WHAT'S NEW IN 3.1") -lt $readme270.IndexOf("WHAT'S NEW IN 3.0") -and $readme270.IndexOf("WHAT'S NEW IN 3.0") -lt $readme270.IndexOf("WHAT'S NEW IN 2.9") -and $readme270.IndexOf("WHAT'S NEW IN 2.8") -ge 0 -and $readme270.IndexOf("WHAT'S NEW IN 2.8") -lt $readme270.IndexOf("WHAT'S NEW IN 2.7") -and $readme270.IndexOf("WHAT'S NEW IN 2.7") -lt $readme270.IndexOf("WHAT'S NEW IN 2.6"))
+Check '2.7 version and What''s New still present under 3.5.0' ($global:TK.Version -eq '3.9.1' -and $readme270 -match '^PC TUNE-UP TOOLKIT  v3\.9\.1' -and $readme270.IndexOf("WHAT'S NEW IN 3.1") -ge 0 -and $readme270.IndexOf("WHAT'S NEW IN 3.1") -lt $readme270.IndexOf("WHAT'S NEW IN 3.0") -and $readme270.IndexOf("WHAT'S NEW IN 3.0") -lt $readme270.IndexOf("WHAT'S NEW IN 2.9") -and $readme270.IndexOf("WHAT'S NEW IN 2.8") -ge 0 -and $readme270.IndexOf("WHAT'S NEW IN 2.8") -lt $readme270.IndexOf("WHAT'S NEW IN 2.7") -and $readme270.IndexOf("WHAT'S NEW IN 2.7") -lt $readme270.IndexOf("WHAT'S NEW IN 2.6"))
 Check '2.7 window loads JobState after Protect (UI and worker)' ($gui270 -match "'Devices', 'Protect', 'JobState', 'BackupSignin', 'Workplace', 'Visit'\)\) \{" -and $gui270 -match "'Devices', 'Protect', 'JobState', 'BackupSignin', 'Workplace', 'Visit', 'GuiBridge'\)\)")
 Check '2.7 text menu has 62-63' ($main270 -match "Write-Info '62\. Compare two saved checks" -and $main270 -match "Write-Info '63\. Saved checks" -and $main270 -match "'62' \{ Show-TwoCheckText" -and $main270 -match "'63' \{ Show-SavedChecksText" -and $main270 -match 'JobState.ps1')
 Check '2.7 self-test ids resume270, healthcap270, compare270' ($gui270 -match "St-Ok 'resume270'" -and $gui270 -match "St-Ok 'healthcap270'" -and $gui270 -match "St-Ok 'compare270'")
@@ -6538,7 +6640,7 @@ $plain = Get-TwoCheckPlain $a $b
 Check '2.7 compare reports better, worse, same and free space' ((@($plain.Better) -join ' ' -match 'Disk space') -and (@($plain.Same) -join ' ' -match 'Startup load') -and $plain.FreeText -match '->' -and $plain.StartupText -match '9 -> 4')
 Check '2.7 compare does not invent a score and skips Lite-only items' ($plain.Note -match 'Not measured on the quick check' -and $plain.Note -match 'rough speed benchmark' -and ((ConvertTo-TwoCheckHtml $plain @()) -notmatch '(?i)score|/100|health rating'))
 $sec = @([pscustomobject]@{ Kind = 'computer name'; Value = 'SAMPLEPC' })
-Check '2.7 compare uses the same share redaction' ((Get-TwoCheckShareText $plain $sec) -notmatch 'SAMPLEPC' -and (Get-TwoCheckShareText $plain $sec) -match 'Made by PC Tune-up Toolkit v3.9.0')
+Check '2.7 compare uses the same share redaction' ((Get-TwoCheckShareText $plain $sec) -notmatch 'SAMPLEPC' -and (Get-TwoCheckShareText $plain $sec) -match 'Made by PC Tune-up Toolkit v3.9.1')
 $cmp = Join-Path $tmpRoot ('pctk-t270-cmp-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $cmp -Force | Out-Null
 $cdir = Join-Path $cmp 'SAMPLEPC_2026-11-01_1000'
@@ -6811,7 +6913,7 @@ $S300 = [pscustomobject]@{
 $sec300 = @([pscustomobject]@{ Kind = 'PC name'; Value = 'SECRETPC' }, [pscustomobject]@{ Kind = 'user'; Value = 'secretuser' })
 $short300 = Get-ShareSummaryText $S300 $false $sec300
 $full300 = Get-ShareSummaryText $S300 $false $sec300 -Full
-Check '3.0 short share has the same header and nothing-was-changed line' ($short300.StartsWith('Made by PC Tune-up Toolkit v3.9.0, nothing was changed to make this.') -and $full300.StartsWith('Made by PC Tune-up Toolkit v3.9.0, nothing was changed to make this.'))
+Check '3.0 short share has the same header and nothing-was-changed line' ($short300.StartsWith('Made by PC Tune-up Toolkit v3.9.1, nothing was changed to make this.') -and $full300.StartsWith('Made by PC Tune-up Toolkit v3.9.1, nothing was changed to make this.'))
 Check '3.0 short share has glance, what to do next, needs-a-look full text, and fine titles only' (
     $short300 -match 'At a glance:' -and
     $short300 -match 'What to do next:' -and
@@ -6882,6 +6984,7 @@ $tmpBase = $env:TEMP; if (-not $tmpBase) { $tmpBase = $env:TMP }; if (-not $tmpB
 $okDir = Join-Path $tmpBase ('pctk-300-wr-' + [guid]::NewGuid().ToString('N'))
 $badPath = Join-Path $okDir 'not-a-dir.txt'
 try {
+    trap { Write-SuiteError $_; continue }
     New-Item -ItemType Directory -Path $okDir -Force | Out-Null
     $okWrite = Test-ReportsWritable $okDir
     [IO.File]::WriteAllText($badPath, 'x')
@@ -7504,7 +7607,7 @@ $lib340 = $env:PCTK_LIB
 if (-not $lib340) { $lib340 = $env:PCTK_LIB }
 $root340 = $env:PCTK_ROOT
 if (-not $root340) { $root340 = $env:PCTK_ROOT }
-Check '3.6.1 Common version' ($global:TK.Version -eq '3.9.0')
+Check '3.6.1 Common version' ($global:TK.Version -eq '3.9.1')
 Check '3.4.0 helpers are present' (
     (Get-Command Get-FilesBackupScan -ErrorAction SilentlyContinue) -and
     (Get-Command Get-FilesBackupVerdict -ErrorAction SilentlyContinue) -and
@@ -7634,7 +7737,7 @@ $rep350s = Get-Content -LiteralPath (Join-Path $lib350 'Report.ps1') -Raw
 $gui350s = Get-Content -LiteralPath (Join-Path $root350 'Toolkit/Gui.ps1') -Raw
 $main350s = Get-Content -LiteralPath (Join-Path $root350 'Toolkit/Main.ps1') -Raw
 
-Check '3.6.1 Common version' ($global:TK.Version -eq '3.9.0')
+Check '3.6.1 Common version' ($global:TK.Version -eq '3.9.1')
 Check '3.5.0 README What''s New is first' (
     $readme240 -match "WHAT'S NEW IN 3.5" -and
     $readme240.IndexOf("WHAT'S NEW IN 3.5") -lt $readme240.IndexOf("WHAT'S NEW IN 3.4") -and
@@ -7655,6 +7758,7 @@ Check '3.5.0 compare and game controls exist on Simple' (
 
 $savedNtBg350 = $global:TK.NeverTouchPath
 try {
+    trap { Write-SuiteError $_; continue }
     if (Get-Variable emptyNt -ErrorAction SilentlyContinue) { $global:TK.NeverTouchPath = $emptyNt } else { $global:TK.NeverTouchPath = $null }
     [void](Initialize-NeverTouchLists)
     $bg350t = New-BackgroundUserSample 'mixed'
@@ -7674,6 +7778,7 @@ Check '3.5.0 background card lists Steam as protected and never offers a kill' (
 $oldNt350 = $global:TK.NeverTouchPath
 $ntTmp350 = Join-Path ([IO.Path]::GetTempPath()) ('pctk-360-nt-python-' + [guid]::NewGuid().ToString('N') + '.txt')
 try {
+    trap { Write-SuiteError $_; continue }
     [IO.File]::WriteAllText($ntTmp350, "python`r`n")
     $global:TK.NeverTouchPath = $ntTmp350
     [void](Initialize-NeverTouchLists)
@@ -7779,7 +7884,7 @@ Check '3.5.0 self-test adds simple350 gaming350 fixit350 usb350' (
 
 
 # ---------- 3.6.0 honest checkup, never-touch file, machine profiles ----------
-Check '3.6.1 Common version (batch)' ($global:TK.Version -eq '3.9.0')
+Check '3.6.1 Common version (batch)' ($global:TK.Version -eq '3.9.1')
 $readme360 = Get-Content -LiteralPath (Join-Path $root350 'README.txt') -Raw
 $readme360 = $readme360 + "`n" + [IO.File]::ReadAllText((Join-Path $global:TK380Root 'Toolkit/CHANGELOG.txt'))
 Check '3.6.0 README What''s New is first' (
@@ -7848,7 +7953,7 @@ Check 'a real protected path in card text is still blocked' (Test-IsProtectedSug
 Check 'protected items are never a fix or removal suggestion' ($protFailed.Count -eq 0)
 
 # Power plan: never recommend High performance on battery; GUID wins over a German name
-Check 'German High performance GUID is still High' ((Get-PowerPlanKind ([pscustomobject]@{ Guid = $global:TK.PlanHighPerf; Name = 'Höchstleistung' })) -eq 'High')
+Check 'German High performance GUID is still High' ((Get-PowerPlanKind ([pscustomobject]@{ Guid = $global:TK.PlanHighPerf; Name = ('H' + [char]0xF6 + 'chstleistung') })) -eq 'High')
 Check 'German Balanced GUID is still Balanced' ((Get-PowerPlanKind ([pscustomobject]@{ Guid = $global:TK.PlanBalanced; Name = 'Ausbalanciert' })) -eq 'Balanced')
 $gBat = [pscustomobject]@{ Displays=@(); DisplayError=''; Ram=$null; Gpus=@(); GameBar=$null; Temps=$null; Power=[pscustomobject]@{ PlanName='Balanced'; PlanGuid=$global:TK.PlanBalanced; PlanKind='Balanced'; GameModeOn=$true; GameModeRaw=1; Hags='Off'; IsLaptop=$true; OnBattery=$true; PowerOnline=$false }; Vbs=$null; DualGpu=$null; Mouse=$null; BackgroundUsers=$null; RestartUpdates=$null }
 $pwrBat = @((Get-GamingCards $gBat) | Where-Object { $_.Id -eq 'power' }) | Select-Object -First 1
@@ -7957,7 +8062,7 @@ $profiles = @(
         ComputerName = 'PC-MUSTER'; SystemDrive = 'C:'; ToolkitDrive = 'D:'; Admin = $false
         RamGB = 16; RamInUsePct = 35; StartupEnabledCount = 4
         Disks = @((New-ProfileDisk 'C:' (512GB) (200GB)))
-        DesktopPath = 'C:\Users\Jürgen Schmidt\OneDrive\Desktop'
+        DesktopPath = ('C:\Users\J' + [char]0xFC + 'rgen Schmidt\OneDrive\Desktop')
         TempBytes = 0; HarmlessGamepad = $true; Games = @(); OnBattery = $false
     },
     [pscustomobject]@{
@@ -8002,7 +8107,7 @@ $prPath = Join-Path $(if ($env:TEMP) { $env:TEMP } elseif ($env:TMPDIR) { $env:T
 New-Item -ItemType Directory -Path (Split-Path $prPath) -Force | Out-Null
 $lines = @('PC Tune-up Toolkit 3.7.0 simulated machine profile results', '')
 foreach ($pr in $profileResults) {
-    $lines += ($pr.Id + ': ' + $(if ($pr.Ok) { 'PASS' } else { 'FAIL' }) + ' — ' + $pr.Verdict)
+    $lines += ($pr.Id + ': ' + $(if ($pr.Ok) { 'PASS' } else { 'FAIL' }) + ' - ' + $pr.Verdict)
     $lines += ('  Needs fixing: ' + $(if ($pr.Fix) { $pr.Fix } else { '(none)' }))
     $lines += ('  Worth a look: ' + $(if ($pr.Look) { $pr.Look } else { '(none)' }))
     if ($pr.HarmlessFlagged) { $lines += ('  unexpectedly flagged: ' + $pr.HarmlessFlagged) }
@@ -8013,7 +8118,7 @@ $lines | Set-Content -LiteralPath $prPath -Encoding utf8
 Check 'profile results written' (Test-Path -LiteralPath $prPath)
 
 # Unicode / spaces path does not throw in protection checks
-$uni = 'C:\Users\Jürgen Schmidt\OneDrive\Desktop\My Notes.txt'
+$uni = ('C:\Users\J' + [char]0xFC + 'rgen Schmidt\OneDrive\Desktop\My Notes.txt')   # non-ASCII built from a char code: the file stays ASCII, so 5.1 reads it the same as pwsh
 $threw = $false
 try { [void](Test-IsProtectedPath $uni) } catch { $threw = $true }
 Check 'OneDrive path with spaces and non-ASCII does not throw' (-not $threw)
@@ -8081,7 +8186,7 @@ $root380 = $env:PCTK_ROOT; if (-not $root380) { $root380 = $env:PCTK_ROOT }
 . (Join-Path $root380 'Toolkit/lib/Support.ps1')
 . (Join-Path $root380 'Toolkit/lib/Upkeep.ps1')
 . (Join-Path $root380 'Toolkit/lib/Visit.ps1')
-Check '3.9.0 Common version' ($global:TK.Version -eq '3.9.0')
+Check '3.9.1 Common version' ($global:TK.Version -eq '3.9.1')
 $readme380 = [IO.File]::ReadAllText((Join-Path $root380 'README.txt'))
 $start380 = [IO.File]::ReadAllText((Join-Path $root380 'START-HERE.txt'))
 $chlog380 = [IO.File]::ReadAllText((Join-Path $root380 'Toolkit/CHANGELOG.txt'))
@@ -8317,6 +8422,652 @@ Check '3.8.0 adds no duplicate HTML, actions, saved-check, or never-touch helper
     @([regex]::Matches($lib380, '(?m)^function Read-DefenderStatus\b')).Count -eq 1
 )
 
-Write-Host ("Passed: $pass   Failed: $fail   Pending (need the exe): $pending")
+# ---------- 3.9.1: $home bug (homepage hijack checks) and "could not be checked" ----------
+# $HOME is a read-only automatic variable, so the old "$home = ..." lines threw and the try/catch in
+# Get-SketchyFindings dropped every policy, Chromium and Firefox finding (a hijacked PC read as clean).
+$skSrc = Get-Content -LiteralPath (Join-Path $env:PCTK_LIB 'Sketchy.ps1') -Raw
+Check '3.9.1 Sketchy.ps1 never assigns the read-only $HOME variable' ($skSrc -notmatch '(?i)\$home\s*=')
+$hjTmp = Join-Path ([IO.Path]::GetTempPath()) ('pctk-hijack-' + [guid]::NewGuid().ToString('N'))
+$hjChrome = Join-Path (Join-Path (Join-Path $hjTmp 'Chrome') 'User Data') 'Default'
+New-Item -ItemType Directory -Path (Join-Path $hjChrome 'Cache') -Force | Out-Null
+'{"homepage":"https://hijack-home.example.invalid/start","session":{"startup_urls":["https://www.google.com/"]}}' | Set-Content -LiteralPath (Join-Path $hjChrome 'Preferences')
+$hjFf = Join-Path (Join-Path (Join-Path $hjTmp 'Firefox') 'Profiles') 'abc123.default-release'
+New-Item -ItemType Directory -Path $hjFf -Force | Out-Null
+'user_pref("browser.startup.homepage", "https://hijack-ff.example.invalid/|https://www.google.com/");' | Set-Content -LiteralPath (Join-Path $hjFf 'prefs.js')
+$hjInv = @(
+    [pscustomobject]@{ Browser = 'Chrome'; Profile = 'Default'; Root = (Split-Path -Parent $hjChrome); CacheDirs = @((Join-Path $hjChrome 'Cache')); Extensions = @() },
+    [pscustomobject]@{ Browser = 'Firefox'; Profile = 'abc123.default-release'; Root = (Split-Path -Parent $hjFf); CacheDirs = @(); Extensions = @() }
+)
+$hj = & {
+    function Get-PolicyString([string]$Key, [string]$Name) { if ($Key -eq 'HKCU:\SOFTWARE\Policies\Google\Chrome' -and $Name -eq 'HomepageLocation') { return 'https://hijack-policy.example.invalid/' }; return '' }
+    function Get-PolicyValueNames([string]$PsPath) { return @() }
+    function Get-RemoteAccessFindings { return @() }
+    $r = @{}
+    $r.Policy = @(Get-BrowserPolicyFindings)
+    $r.Chromium = @(Get-ChromiumPrefFindings $hjInv)
+    $r.Firefox = @(Get-FirefoxPrefFindings $hjInv)
+    $r.All = @(Get-SketchyFindings $hjInv)
+    $r
+}
+Check '3.9.1 fake hijacked homepage policy is found' (@($hj.Policy | Where-Object { $_.Kind -eq 'hijack' -and $_.Title -eq 'Chrome homepage policy' -and $_.Detail -match 'hijack-policy\.example\.invalid' }).Count -eq 1)
+Check '3.9.1 fake hijacked Chromium homepage is found' (@($hj.Chromium | Where-Object { $_.Kind -eq 'hijack' -and $_.Title -match 'homepage$' -and $_.Detail -match 'hijack-home\.example\.invalid' }).Count -eq 1)
+Check '3.9.1 Chromium startup page on google.com is not flagged' (@($hj.Chromium | Where-Object { $_.Detail -match 'google\.com' }).Count -eq 0)
+Check '3.9.1 fake hijacked Firefox homepage is found (google.com part is not)' (@($hj.Firefox | Where-Object { $_.Kind -eq 'hijack' -and $_.Detail -match 'hijack-ff\.example\.invalid' }).Count -eq 1 -and @($hj.Firefox | Where-Object { $_.Detail -match 'google\.com' }).Count -eq 0)
+Check '3.9.1 full sketchy check returns all three hijacks and nothing marked not-checked' (@($hj.All | Where-Object Kind -eq 'hijack').Count -eq 3 -and @($hj.All | Where-Object Kind -eq 'notchecked').Count -eq 0)
+$hjHealth = Get-HealthSummary (BaseSnap @{ Sketchy = $hj.All })
+Check '3.9.1 hijacked PC is Look in the health list, never Good' ((Lv $hjHealth 'Anything sketchy?') -eq 'Look')
+Remove-Item -LiteralPath $hjTmp -Recurse -Force -ErrorAction SilentlyContinue
+Check '3.9.1 hijack test cleans up its temp folder' (-not (Test-Path -LiteralPath $hjTmp))
+
+# Guard for the whole class of bug: no app script assigns to (or loops/declares a parameter with) a read-only or
+# constant automatic variable. PSScriptAnalyzer 1.25 does not flag $home, so this check does.
+$roVars = 'HOME|PSHOME|PID|Host|ShellId|PSCulture|PSUICulture|ExecutionContext|PSVersionTable|PSEdition|Error|true|false|IsWindows|IsLinux|IsMacOS|IsCoreCLR|PSStyle|EnabledExperimentalFeatures'
+$roHits = @()
+foreach ($f in @(Get-ChildItem -LiteralPath $env:PCTK_TK -Recurse -Filter *.ps1)) {
+    $n = 0
+    foreach ($ln in @([IO.File]::ReadAllLines($f.FullName))) {
+        $n++
+        if ($ln -match ('(?i)(?<![\w:`])\$(' + $roVars + ')\s*(=(?!=)|\+=|-=)') -or
+            $ln -match ('(?i)foreach\s*\(\s*\$(' + $roVars + ')\s+in\b') -or
+            $ln -match ('(?i)(function\s+[\w-]+\s*\(|param\s*\().*?[(,\]]\s*\$(' + $roVars + ')\b')) { $roHits += ($f.Name + ':' + $n) }
+    }
+}
+Check '3.9.1 no app script assigns to a read-only automatic variable ($HOME, $PID, $Host, ...)' ($roHits.Count -eq 0)
+if ($roHits.Count) { Write-Host ('      read-only variable assigned at: ' + ($roHits -join ', ')) }
+$roOld = 'function f { $home = Get-PolicyString $k ''HomepageLocation'' }'
+Check '3.9.1 the read-only variable guard would have caught the old $home line and a $home parameter' ($roOld -match ('(?i)(?<![\w:`])\$(' + $roVars + ')\s*(=(?!=)|\+=|-=)') -and 'function Get-X([string]$Path, $Home) {' -match ('(?i)(function\s+[\w-]+\s*\(|param\s*\().*?[(,\]]\s*\$(' + $roVars + ')\b') -and 'function Get-X([bool]$Recurse = $true) {' -notmatch ('(?i)(function\s+[\w-]+\s*\(|param\s*\().*?[(,\]]\s*\$(' + $roVars + ')\b'))
+
+# A part that throws is reported as "could not be checked", not silently dropped.
+$nc = @(& {
+    function Get-RemoteAccessFindings { return @() }
+    function Get-BrowserPolicyFindings { throw 'policy read failed (test)' }
+    function Get-ChromiumPrefFindings($Inv) { return @() }
+    function Get-FirefoxPrefFindings($Inv) { throw 'prefs read failed (test)' }
+    function Get-FlaggedExtensionFindings($Inv) { return @() }
+    @(Get-SketchyFindings @())
+})
+Check '3.9.1 failing parts are listed as could-not-be-checked' (@($nc).Count -eq 2 -and @($nc | Where-Object { $_.Kind -eq 'notchecked' -and $_.Level -eq 'Unknown' }).Count -eq 2 -and ((@($nc | ForEach-Object Title) -join '|') -match 'Browser policies \(could not be checked\)') -and ((@($nc | ForEach-Object Title) -join '|') -match 'Firefox settings \(could not be checked\)'))
+Check '3.9.1 could-not-be-checked detail says it cannot call it clean' (@($nc | Where-Object { $_.Detail -match 'cannot say whether it is clean' -and $_.Detail -match 'read failed \(test\)' }).Count -eq 2)
+$ncRows = Get-HealthSummary (BaseSnap @{ Sketchy = $nc })
+$ncRow = @($ncRows | Where-Object Area -eq 'Anything sketchy?')[0]
+Check '3.9.1 only not-checked parts = Unknown row, not Good' ($ncRow.Level -eq 'Unknown' -and $ncRow.Detail -match 'not a clean result' -and $ncRow.Detail -match 'Could not check: Browser policies; Firefox settings\.' -and (Get-GlanceKind $ncRow.Level) -eq 'NotRead')
+$mixRows = Get-HealthSummary (BaseSnap @{ Sketchy = @((New-SketchyFinding 'remote' 'AnyDesk' 'worth a look')) + @($nc) })
+$mixRow = @($mixRows | Where-Object Area -eq 'Anything sketchy?')[0]
+Check '3.9.1 real finding plus not-checked part = Look, counts only the real finding' ($mixRow.Level -eq 'Look' -and $mixRow.Detail -match '^1 thing worth a look: AnyDesk\.' -and $mixRow.Detail -match 'Could not check: Browser policies; Firefox settings\.')
+Check '3.9.1 clean result still reads Good' ((Lv (Get-HealthSummary (BaseSnap @{ Sketchy = @() })) 'Anything sketchy?') -eq 'Good')
+
+# ---------- 3.9.1: Simple tab preview of what Check my PC looks at ----------
+$pv = @(Get-SimpleCheckPreview)
+$pvSteps = @(Get-HealthScanStepDefs | ForEach-Object { [string]$_.Label })
+Check '3.9.1 preview: every line belongs to a real scan step' ($pv.Count -ge 1 -and @($pv | Where-Object { $pvSteps -notcontains [string]$_.Step }).Count -eq 0)
+Check '3.9.1 preview: every scan step except finishing has a line' (@($pvSteps | Where-Object { $_ -ne 'Finishing the check' -and @($pv | ForEach-Object Step) -notcontains $_ }).Count -eq 0)
+Check '3.9.1 preview: lists 11 areas, plain text only' ($pv.Count -eq 11 -and @($pv | Where-Object { -not [string]$_.Text -or [string]$_.Text -match '[^\x20-\x7E]' }).Count -eq 0)
+Check '3.9.1 preview: does not promise what the quick check skips (speed test, extra-app list, online update search)' ((@($pv | ForEach-Object Text) -join ' ') -notmatch '(?i)speed|benchmark|extra app|preinstalled|bloat|pending update|online')
+$gbPv = [IO.File]::ReadAllText((Join-Path $env:PCTK_LIB 'GuiBridge.ps1'))
+Check '3.9.1 preview note is true: the window check is the quick, offline-update check' ($gbPv -match "Get-Snapshot 'check' \`$false \`$dir -Lite" -and [string]$global:TK.SimpleCheckPreviewNote -match 'only reads' -and [string]$global:TK.SimpleCheckPreviewNote -match 'uploaded' -and [string]$global:TK.SimpleCheckPreviewNote -match 'does not go online to look for updates')
+$guiPv = [IO.File]::ReadAllText((Join-Path $env:PCTK_TK 'Gui.ps1')) -replace "`r`n", "`n"
+$pvXamlStart = $guiPv.IndexOf('<StackPanel x:Name="SimplePreview"')
+$pvXaml = $(if ($pvXamlStart -ge 0) { $guiPv.Substring($pvXamlStart, $guiPv.IndexOf('<TextBlock x:Name="SimpleLoading"', $pvXamlStart) - $pvXamlStart) } else { '' })
+Check '3.9.1 preview XAML: sits before the loading line, has no tick boxes or buttons' ($pvXaml -match 'SimplePreviewList' -and $pvXaml -notmatch '(?i)<CheckBox|<Button|<RadioButton|IsChecked')
+$pvFn = Get-SrcSection $guiPv 'function Set-SimplePreviewVisible' "`nfunction "
+Check '3.9.1 preview rows: plain TextBlocks, no colour of their own (themes apply)' ($pvFn -match 'Get-SimpleCheckPreview' -and $pvFn -match "Tag = 'preview'" -and $pvFn -notmatch 'Foreground' -and $pvFn -notmatch 'CheckBox')
+Check '3.9.1 preview states: shown when idle and at start, hidden while checking and with results' (
+    (Get-SrcSection $guiPv 'function Show-SimpleIdle' "`nfunction ") -match 'Set-SimplePreviewVisible \$true' -and
+    (Get-SrcSection $guiPv 'function Show-SimpleLoadingState' "`nfunction ") -match 'Set-SimplePreviewVisible \$false' -and
+    (Get-SrcSection $guiPv 'function Show-SimpleResult' "`nfunction ") -match 'Set-SimplePreviewVisible \(\$null -eq \$Models\)' -and
+    $guiPv -match "(?m)^try \{ Set-SimplePreviewVisible \`$true \} catch \{ \}\r?\ntry \{ Show-LastUiTab \}"
+)
+Check '3.9.1 window self-test checks the preview before, during and after a check' ($guiPv -match 'preview list should be visible before a scan' -and $guiPv -match 'preview list should hide while the check runs' -and $guiPv -match 'preview list should hide once the grouped results show' -and $guiPv -match 'must hold text only')
+Check '3.9.1 grouped results unchanged: Needs fixing, Worth a look, Fine' ($guiPv -match "\`$needsH.Text = 'Needs fixing'" -and $guiPv -match "\`$lookH.Text = 'Worth a look'" -and $guiPv -match "'Fine \(' \+")
+
+# ---------- 3.9.1: public docs stay true ----------
+$pubReadme = [IO.File]::ReadAllText((Join-Path $global:PublicRepoRoot 'README.md'))
+$pubLanding = [IO.File]::ReadAllText((Join-Path $global:PublicRepoRoot 'LANDING.md'))
+$pubGuideLines = [IO.File]::ReadAllLines((Join-Path $env:PCTK_ROOT 'README.txt'))
+$thrM = [regex]::Match($pubReadme, 'documented thresholds\]\(toolkit/README\.txt#L(\d+)\)')
+Check '3.9.1 README thresholds link points straight at the HEALTH THRESHOLDS heading' ($thrM.Success -and ([string]$pubGuideLines[[int]$thrM.Groups[1].Value - 1]).Trim() -eq 'HEALTH THRESHOLDS')
+Check '3.9.1 docs never claim zero network use, and list the optional network checks' (
+    ($pubReadme + $pubLanding) -notmatch '(?i)zero network|no network (calls|access|use)|never (goes|connects) online' -and
+    $pubReadme -match 'Connection check' -and $pubReadme -match 'w32tm /stripchart' -and $pubReadme -match 'Windows Update COM' -and $pubReadme -match 'RestoreHealth' -and $pubReadme -match 'Start-MpScan' -and
+    $pubLanding -match 'downloads?' -and $pubLanding -match 'does not upload'
+)
+Check '3.9.1 first-public-release line is in the README, LANDING and CHANGELOG' (
+    $pubReadme -match 'first public release of a tool whose internal\s+history goes back to version 2\.1' -and
+    $pubLanding -match 'first public release of a tool whose internal\s+history goes back to version 2\.1' -and
+    ([IO.File]::ReadAllText((Join-Path $global:PublicRepoRoot 'CHANGELOG.md'))) -match 'first public release of a tool whose internal\s+history goes back to 2\.1'
+)
+Check '3.9.1 LANDING is honest about signing and has no checkout' ($pubLanding -match 'not code-signed' -and $pubLanding -match 'More info' -and $pubLanding -match 'Start\.cmd' -and $pubLanding -notmatch '(?i)checkout|\$\d|price|buy now' -and $pubLanding -match 'nothing to buy')
+$issueDir = Join-Path (Join-Path $global:PublicRepoRoot '.github') 'ISSUE_TEMPLATE'
+Check '3.9.1 issue templates: bug report and beta feedback exist, and the README links match them' (
+    (Test-Path -LiteralPath (Join-Path $issueDir 'bug-report.yml')) -and (Test-Path -LiteralPath (Join-Path $issueDir 'beta-feedback.yml')) -and
+    @([regex]::Matches(($pubReadme + $pubLanding), 'issues/new\?template=([\w.-]+)') | Where-Object { -not (Test-Path -LiteralPath (Join-Path $issueDir $_.Groups[1].Value)) }).Count -eq 0
+)
+$wfPath = Join-Path (Join-Path (Join-Path $global:PublicRepoRoot '.github') 'workflows') 'tests.yml'
+$wf = $(if (Test-Path -LiteralPath $wfPath) { [IO.File]::ReadAllText($wfPath) } else { '' })
+Check '3.9.1 CI runs the suite on push and pull request, plus PSScriptAnalyzer, and the badge points at it' ($wf -match '(?m)^\s+push:' -and $wf -match '(?m)^\s+pull_request:' -and $wf -match 'tests/test-suite\.ps1' -and $wf -match 'Invoke-ScriptAnalyzer' -and $pubReadme -match 'actions/workflows/tests\.yml/badge\.svg')
+
+# 3.9.1 tidy
+$mainPub = [IO.File]::ReadAllText((Join-Path $env:PCTK_TK 'Main.ps1'))
+$menuNums = @([regex]::Matches($mainPub, "(?m)^\s*Write-Info '\s*(\d+)\.\s") | ForEach-Object { $_.Groups[1].Value })
+$handled = @([regex]::Matches($mainPub, "(?m)^\s*'(\d+)'\s*\{") | ForEach-Object { $_.Groups[1].Value })
+$hidden = @($handled | Where-Object { $menuNums -notcontains $_ })
+Check '3.9.1 text menu: no hidden numbers (every handled number is listed in the menu)' ($handled.Count -gt 50 -and $hidden.Count -eq 0 -and $handled -notcontains '70')
+if ($hidden.Count) { Write-Host ('      hidden menu numbers: ' + ($hidden -join ', ')) }
+Check '3.9.1 one app icon: toolkit/Toolkit/app.ico only, and the launcher build uses it' (
+    (Test-Path -LiteralPath (Join-Path $env:PCTK_TK 'app.ico')) -and -not (Test-Path -LiteralPath (Join-Path (Join-Path (Join-Path $global:PublicRepoRoot 'src') 'launcher') 'app.ico')) -and
+    ([IO.File]::ReadAllText((Join-Path (Join-Path (Join-Path $global:PublicRepoRoot 'src') 'launcher') 'BUILD.md'))) -match [regex]::Escape('/win32icon:..\..\toolkit\Toolkit\app.ico') -and
+    ([IO.File]::ReadAllText((Join-Path (Join-Path $global:PublicRepoRoot 'tools') 'make-release.sh'))) -match [regex]::Escape('/win32icon:../../toolkit/Toolkit/app.ico')
+)
+Check '3.9.1 share-secrets reference file has a clear name' ((Test-Path -LiteralPath (Join-Path $PSScriptRoot 'share-secrets-reference-2.1.ps1')) -and -not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'share-secrets-b2.ps1')))
+
+# ---------- 3.9.1: hijack check review fixes ----------
+# 1) Known-good web hosts: judged by the parsed host (or a browser-internal scheme), never by words inside the URL.
+$evilUrls = @('https://evil.example/newtab', 'http://evil.example/?q=new-tab-page', 'http://evil.example/ntp.msn.com',
+              'https://google.com@evil.example/', 'https://evil.example\@www.google.com/', 'https://www.google.com.evil.example/',
+              'https://evil.example/?u=www.google.com', 'microsoft-edge:https://evil.example/', 'microsoft-edge://evil.example/path')
+$goodUrls = @('chrome://newtab', 'chrome://newtab/', 'about:newtab', 'edge://newtab', 'edge://newtab/', 'about:blank', 'https://ntp.msn.com', 'https://ntp.msn.com/edge/ntp',
+              'https://www.google.com/', 'https://www.google.com:443/', 'https://www.bing.com/chrome/newtab', 'microsoft-edge:https://www.bing.com/', 'https://duckduckgo.com/?q=x')
+Check '3.9.1 hijack hosts: the 3 reported evil URLs (/newtab, ?q=new-tab-page, /ntp.msn.com) are not known-good' (
+    -not (Test-IsKnownGoodWebHost 'https://evil.example/newtab') -and -not (Test-IsKnownGoodWebHost 'http://evil.example/?q=new-tab-page') -and -not (Test-IsKnownGoodWebHost 'http://evil.example/ntp.msn.com'))
+Check '3.9.1 hijack hosts: other tricks (user@host, backslash, look-alike suffix, microsoft-edge: wrapper) are not known-good' (@($evilUrls | Where-Object { Test-IsKnownGoodWebHost $_ }).Count -eq 0)
+Check '3.9.1 hijack hosts: real new-tab pages, Google, Bing, DuckDuckGo and ntp.msn.com stay known-good' (@($goodUrls | Where-Object { -not (Test-IsKnownGoodWebHost $_) }).Count -eq 0)
+Check '3.9.1 hijack hosts: Get-UrlHost drops user-name and port' ((Get-UrlHost 'https://a.b@Evil.Example:8080/x') -eq 'evil.example' -and (Get-UrlHost 'https://www.google.com:443/') -eq 'www.google.com' -and (Get-UrlHost 'https://ads.example.com/path') -eq 'ads.example.com')
+Check '3.9.1 hijack hosts: the old "match anywhere" pattern is gone from the code' ($skSrc -notmatch "newtab\|new-tab-page" -and $skSrc -notmatch "match 'newtab")
+# 2) www.dofo.com
+Check '3.9.1 www.dofo.com is no longer known-good' (@($global:TK.KnownGoodWebHosts | Where-Object { $_ -match 'dofo' }).Count -eq 0 -and -not (Test-IsKnownGoodWebHost 'https://www.dofo.com/'))
+# 3) Search engine names
+Check '3.9.1 engine names: Google, DuckDuckGo, Bing (any capitals, extra spaces) are known-good; a suspicious name is not' (
+    (Test-IsKnownGoodSearchEngineName 'Google') -and (Test-IsKnownGoodSearchEngineName 'DuckDuckGo') -and (Test-IsKnownGoodSearchEngineName 'Bing') -and (Test-IsKnownGoodSearchEngineName ' duckduckgo ') -and
+    -not (Test-IsKnownGoodSearchEngineName 'Super Search Pro') -and -not (Test-IsKnownGoodSearchEngineName 'Google Free Search Toolbar') -and -not (Test-IsKnownGoodSearchEngineName 'google.com.evil.example'))
+$engTmp = Join-Path ([IO.Path]::GetTempPath()) ('pctk-engine-' + [guid]::NewGuid().ToString('N'))
+function New-FfProfile([string]$Name, [string]$Prefs) {
+    $dir = Join-Path (Join-Path (Join-Path $engTmp 'Firefox') 'Profiles') $Name
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    if ($Prefs -ne '<none>') { [IO.File]::WriteAllText((Join-Path $dir 'prefs.js'), $Prefs) }
+    return [pscustomobject]@{ Browser = 'Firefox'; Profile = $Name; Root = (Split-Path -Parent $dir); CacheDirs = @(); Extensions = @() }
+}
+function New-ChromeProfile([string]$Name, [string]$Json) {
+    $root = Join-Path (Join-Path $engTmp 'Chrome') 'User Data'
+    $dir = Join-Path $root $Name
+    New-Item -ItemType Directory -Path (Join-Path $dir 'Cache') -Force | Out-Null
+    if ($Json -ne '<none>') { [IO.File]::WriteAllText((Join-Path $dir 'Preferences'), $Json) }
+    return [pscustomobject]@{ Browser = 'Chrome'; Profile = $Name; Root = $root; CacheDirs = @((Join-Path $dir 'Cache')); Extensions = @() }
+}
+$ffGood = New-FfProfile 'good1' 'user_pref("browser.search.defaultenginename", "DuckDuckGo");'
+$ffGoogle = New-FfProfile 'good2' 'user_pref("browser.search.defaultenginename", "Google");'
+$ffBing = New-FfProfile 'good3' 'user_pref("browser.search.defaultenginename", "Bing");'
+$ffBad = New-FfProfile 'bad1' 'user_pref("browser.search.defaultenginename", "Super Search Pro");'
+$chNameOnlyGood = New-ChromeProfile 'Default' '{"default_search_provider":{"name":"DuckDuckGo"}}'
+$chEvilUrlGoogleName = New-ChromeProfile 'Profile 1' '{"default_search_provider":{"name":"Google","search_url":"https://evil.example/search?q={searchTerms}"}}'
+$chNameOnlyBad = New-ChromeProfile 'Profile 2' '{"default_search_provider":{"name":"Super Search Pro"}}'
+$chGoodUrl = New-ChromeProfile 'Profile 3' '{"default_search_provider":{"name":"Whatever","search_url":"https://www.bing.com/search?q={searchTerms}"}}'
+$ffRes = @(Get-FirefoxPrefFindings @($ffGood, $ffGoogle, $ffBing, $ffBad))
+Check '3.9.1 Firefox search: DuckDuckGo, Google and Bing are not flagged' (@($ffRes | Where-Object { $_.Title -match 'good[123]' }).Count -eq 0)
+Check '3.9.1 Firefox search: a suspicious engine name is flagged' (@($ffRes | Where-Object { $_.Kind -eq 'hijack' -and $_.Title -match 'bad1 search engine' -and $_.Detail -match 'Super Search Pro' }).Count -eq 1 -and $ffRes.Count -eq 1)
+$chRes = @(Get-ChromiumPrefFindings @($chNameOnlyGood, $chEvilUrlGoogleName, $chNameOnlyBad, $chGoodUrl))
+Check '3.9.1 Chromium search: a known name alone is fine; an evil address named "Google" and an unknown name are flagged; a good address is fine' (
+    @($chRes | Where-Object { $_.Title -match 'Default search' }).Count -eq 0 -and @($chRes | Where-Object { $_.Title -match 'Profile 3' }).Count -eq 0 -and
+    @($chRes | Where-Object { $_.Title -match 'Profile 1 search engine' -and $_.Detail -match 'evil\.example' }).Count -eq 1 -and
+    @($chRes | Where-Object { $_.Title -match 'Profile 2 search engine' -and $_.Detail -match 'Super Search Pro' }).Count -eq 1 -and @($chRes | Where-Object Kind -eq 'hijack').Count -eq 2 -and @($chRes | Where-Object Kind -eq 'notchecked').Count -eq 0)
+$polSearch = & {
+    function Get-PolicyString([string]$Key, [string]$Name) {
+        if ($Key -ne 'HKCU:\SOFTWARE\Policies\Google\Chrome') { return '' }
+        if ($Name -eq 'DefaultSearchProviderName') { return $script:polName }
+        return ''
+    }
+    function Get-PolicyValueNames([string]$PsPath) { return @() }
+    $script:polName = 'Bing'; $a = @(Get-BrowserPolicyFindings)
+    $script:polName = 'Super Search Pro'; $b = @(Get-BrowserPolicyFindings)
+    @{ Good = $a; Bad = $b }
+}
+Check '3.9.1 policy search name: Bing is fine, an unknown name is flagged' ($polSearch.Good.Count -eq 0 -and @($polSearch.Bad | Where-Object { $_.Title -eq 'Chrome search policy' }).Count -eq 1)
+
+# 4) Everything that fails must read "could not be checked", never clean
+$ffNoRead = New-FfProfile 'locked1' 'user_pref("browser.startup.homepage", "https://www.google.com/");'
+# The stand-in has the parameters the real call passes (Windows PowerShell 5.1 refuses a named parameter that a plain function
+# does not declare, with a different error text, so an undeclared stand-in tests the wrong thing there).
+$ncFf = @(& {
+    function Get-Content { [CmdletBinding()] param([Parameter(Position = 0)][string[]]$Path, [string[]]$LiteralPath, [switch]$Raw, [string]$Encoding, [switch]$Force, [int]$TotalCount, [int]$ReadCount) throw 'Access to the path is denied (test)' }
+    @(Get-FirefoxPrefFindings @($ffNoRead))
+})
+$ncShow = { param($r) '(' + @($r).Count + ' entries) ' + ((@($r) | ForEach-Object { 'Kind=[' + $_.Kind + '] Level=[' + $_.Level + '] Title=[' + $_.Title + '] Detail=[' + $_.Detail + ']' }) -join ' ;; ') }
+Check '3.9.1 unreadable Firefox prefs.js = could not be checked, not clean' ($ncFf.Count -eq 1 -and $ncFf[0].Kind -eq 'notchecked' -and $ncFf[0].Level -eq 'Unknown' -and $ncFf[0].Title -match 'Firefox / locked1 settings \(could not be checked\)' -and $ncFf[0].Detail -match 'denied') { 'expected 1 entry with Kind=notchecked, Level=Unknown, Title like "Firefox / locked1 settings (could not be checked)", Detail containing "denied"'; 'got ' + (& $ncShow $ncFf) }
+$chBad = New-ChromeProfile 'Profile 4' '{ this is not json'
+$chEmpty = New-ChromeProfile 'Profile 5' ''
+$chOk = New-ChromeProfile 'Profile 6' '{"homepage":"https://www.google.com/"}'
+$ncCh = @(Get-ChromiumPrefFindings @($chBad, $chEmpty, $chOk))
+Check '3.9.1 malformed or empty Chromium Preferences = could not be checked; a good profile next to them is still read' (
+    @($ncCh | Where-Object { $_.Kind -eq 'notchecked' }).Count -eq 2 -and @($ncCh | Where-Object { $_.Title -match 'Profile 4 settings \(could not be checked\)' }).Count -eq 1 -and @($ncCh | Where-Object { $_.Title -match 'Profile 5 settings' }).Count -eq 1 -and $ncCh.Count -eq 2)
+$chMissing = New-ChromeProfile 'Profile 7' '<none>'
+Check '3.9.1 a profile with no Preferences file at all is skipped, not reported (nothing to read)' (@(Get-ChromiumPrefFindings @($chMissing)).Count -eq 0)
+$raOk = @(& {
+    function Get-UninstallDisplayNames { return @() }
+    function Get-Process { param($ErrorAction) return @([pscustomobject]@{ Name = 'notepad'; ProcessName = 'notepad'; Path = 'C:\Windows\notepad.exe' }) }
+    function Get-StartupItems { return @() }
+    @(Get-RemoteAccessFindings)
+})
+$raProc = @(& {
+    function Get-UninstallDisplayNames { return @() }
+    function Get-Process { throw 'process list failed (test)' }
+    function Get-StartupItems { return @([pscustomobject]@{ Name = 'AnyDesk'; Command = 'C:\Program Files\AnyDesk\AnyDesk.exe' }) }
+    @(Get-RemoteAccessFindings)
+})
+$raStart = @(& {
+    function Get-UninstallDisplayNames { return @() }
+    function Get-Process { param($ErrorAction) return @([pscustomobject]@{ Name = 'anydesk'; ProcessName = 'anydesk'; Path = '' }) }
+    function Get-StartupItems { throw 'startup list failed (test)' }
+    @(Get-RemoteAccessFindings)
+})
+Check '3.9.1 remote-access check with everything readable and nothing found = empty (clean)' ($raOk.Count -eq 0)
+Check '3.9.1 Get-Process failure = "Running apps could not be checked", and the startup finding is still reported' (@($raProc | Where-Object { $_.Kind -eq 'notchecked' -and $_.Title -eq 'Running apps (could not be checked)' -and $_.Detail -match 'process list failed' }).Count -eq 1 -and @($raProc | Where-Object { $_.Kind -eq 'remote' -and $_.Title -eq 'AnyDesk' }).Count -eq 1)
+Check '3.9.1 Get-StartupItems failure = "Startup apps could not be checked", and the running-app finding is still reported' (@($raStart | Where-Object { $_.Kind -eq 'notchecked' -and $_.Title -eq 'Startup apps (could not be checked)' -and $_.Detail -match 'startup list failed' }).Count -eq 1 -and @($raStart | Where-Object { $_.Kind -eq 'remote' }).Count -eq 1)
+$ncAll = @(& { function Get-SketchyFindings { [CmdletBinding()] param($Inv) throw 'everything failed (test)' }; @(Get-SketchyFindingsSafe @()) })
+Check '3.9.1 the whole sketchy check throwing = one could-not-be-checked entry (Invoke-Safe would have returned an empty list = clean)' ($ncAll.Count -eq 1 -and $ncAll[0].Kind -eq 'notchecked' -and $ncAll[0].Title -match 'Anything sketchy\? \(could not be checked\)' -and $ncAll[0].Detail -match 'everything failed') { 'expected 1 entry with Kind=notchecked, Title like "Anything sketchy? (could not be checked)", Detail containing "everything failed"'; 'got ' + (& $ncShow $ncAll) }
+# Real code path, nothing replaced: a prefs.js that really cannot be read (another handle holds it with no sharing) and one that is a folder.
+$ffLocked = New-FfProfile 'locked2' 'user_pref("browser.startup.homepage", "https://www.google.com/");'
+$ffLockedFile = Join-Path (Join-Path $ffLocked.Root $ffLocked.Profile) 'prefs.js'
+$lockHandle = $null; $lockWorks = $false; $ncReal = @()
+try {
+    trap { Write-SuiteError $_; continue }
+    $lockHandle = [IO.File]::Open($ffLockedFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+    try { [void][IO.File]::ReadAllText($ffLockedFile) } catch { $lockWorks = $true }
+    if ($lockWorks) { $ncReal = @(Get-FirefoxPrefFindings @($ffLocked)) }
+} finally { if ($lockHandle) { $lockHandle.Close() } }
+if ($lockWorks) {
+    Check '3.9.1 REAL code path: a prefs.js that really cannot be read (locked) = could not be checked, never clean' ($ncReal.Count -eq 1 -and $ncReal[0].Kind -eq 'notchecked' -and $ncReal[0].Level -eq 'Unknown' -and $ncReal[0].Title -match 'Firefox / locked2 settings \(could not be checked\)' -and $ncReal[0].Detail -match 'could not be read') { 'got ' + (& $ncShow $ncReal) }
+} else { Skip '3.9.1 REAL code path: a prefs.js that really cannot be read (locked)' 'this system did not refuse a second read of a file opened without sharing' }
+$ffDir = New-FfProfile 'folder3' '<none>'
+New-Item -ItemType Directory -Path (Join-Path (Join-Path $ffDir.Root $ffDir.Profile) 'prefs.js') -Force | Out-Null
+$ncRealDir = @(Get-FirefoxPrefFindings @($ffDir))
+Check '3.9.1 REAL code path: a prefs.js that is a folder (Get-Content really throws) = could not be checked, never clean' ($ncRealDir.Count -eq 1 -and $ncRealDir[0].Kind -eq 'notchecked' -and $ncRealDir[0].Level -eq 'Unknown' -and $ncRealDir[0].Title -match 'Firefox / folder3 settings \(could not be checked\)') { 'got ' + (& $ncShow $ncRealDir) }
+# Real Get-SketchyFindings with every part failing: six could-not-be-checked entries, none of them a clean or empty result.
+$ncParts = @(& {
+    function Get-RemoteAccessFindings { [CmdletBinding()] param() throw 'part 1 failed (test)' }
+    function Get-BrowserPolicyFindings { [CmdletBinding()] param() throw 'part 2 failed (test)' }
+    function Get-BrowserInventory { [CmdletBinding()] param() throw 'part 3 failed (test)' }
+    function Get-ChromiumPrefFindings { [CmdletBinding()] param($Inv) throw 'part 4 failed (test)' }
+    function Get-FirefoxPrefFindings { [CmdletBinding()] param($Inv) throw 'part 5 failed (test)' }
+    function Get-FlaggedExtensionFindings { [CmdletBinding()] param($Inv) throw 'part 6 failed (test)' }
+    @(Get-SketchyFindingsSafe $null)
+})
+Check '3.9.1 REAL Get-SketchyFindings: every part throwing = six could-not-be-checked entries (Unknown), none clean' ($ncParts.Count -eq 6 -and @($ncParts | Where-Object { $_.Kind -eq 'notchecked' -and $_.Level -eq 'Unknown' -and $_.Detail -match 'part \d failed' }).Count -eq 6) { 'got ' + (& $ncShow $ncParts) }
+$invDemo = Invoke-Safe { throw 'x' } @() 'demo'
+Check '3.9.1 (why it matters) Invoke-Safe turns a failure into an empty list, and the Report no longer uses it for the sketchy check' (@($invDemo).Count -eq 0 -and $repSrc -match 'Get-SketchyFindingsSafe \$browsersFull' -and $repSrc -notmatch 'Invoke-Safe \{ Get-SketchyFindings')
+$ncHealth = Get-HealthSummary (BaseSnap @{ Sketchy = @((@($ncFf) + @($ncCh) + @($raProc) + @($raStart) + @($ncAll)) | Where-Object Kind -eq 'notchecked') })
+Check '3.9.1 each of those makes the health row Unknown (never Good)' ((Lv $ncHealth 'Anything sketchy?') -eq 'Unknown')
+
+# 5) HTML report
+function SketchyHtml($list) {
+    ConvertTo-SnapshotHtml (BaseSnap @{ Sketchy = $list; Health = @(); Notes = @(); Startup = @(); TopRam = @(); TopCpu = @(); PowerPlan = [pscustomobject]@{ Name = 'Balanced' }; Temp = [pscustomobject]@{ UserTempBytes = 0; WindowsTempBytes = 0; RecycleBinBytes = 0; BrowserCacheBytes = 0 }; Gaming = [pscustomobject]@{}; Bloat = @(); Browsers = @(); Benchmark = [pscustomobject]@{ Note = '' }; Cpu = [pscustomobject]@{}; Os = [pscustomobject]@{}; Stage = 'before'; ComputerName = 'TEST-PC'; TakenAt = 'now'; ToolkitVersion = $global:TK.Version })
+}
+$hClean = SketchyHtml @()
+$hNot = SketchyHtml @((@($ncFf) + @($raProc)) | Where-Object Kind -eq 'notchecked')
+$hMix = SketchyHtml @((New-SketchyFinding 'remote' 'AnyDesk' 'AnyDesk is installed.'), $ncFf[0])
+Check '3.9.1 HTML: clean list still says nothing was found' ($hClean -match 'No unexpected remote-access apps, browser hijacks or flagged extensions were found' -and $hClean -notmatch 'Could not be checked')
+Check '3.9.1 HTML: only not-checked rows = own heading, own column title, "not a clean result", and NOT the "found nothing" sentence or "worth a look" table' (
+    $hNot -match '<h3>Could not be checked</h3>' -and $hNot -match 'Why it could not be checked' -and $hNot -match 'This is not a clean result' -and $hNot -match 'nothing worth a look was found in the parts that ran' -and
+    $hNot -notmatch 'were found\.</p>' -and $hNot -notmatch 'Why it is worth a look' -and $hNot -match 'Running apps' -and $hNot -match 'Firefox / locked1 settings')
+Check '3.9.1 HTML: a finding plus a not-checked part = both tables, each under its own heading, and "not a clean result"' (
+    $hMix -match 'Why it is worth a look' -and $hMix -match 'AnyDesk is installed' -and $hMix -match '<h3>Could not be checked</h3>' -and $hMix -match 'Why it could not be checked' -and $hMix -match 'This is not a clean result' -and
+    $hMix.IndexOf('Why it is worth a look') -lt $hMix.IndexOf('<h3>Could not be checked</h3>'))
+Check '3.9.1 HTML: the not-checked row is not listed in the "worth a look" table' (($hMix -split '<h3>Could not be checked</h3>')[0] -notmatch 'locked1')
+Remove-Item -LiteralPath $engTmp -Recurse -Force -ErrorAction SilentlyContinue
+Check '3.9.1 hijack-review tests clean up their temp folder' (-not (Test-Path -LiteralPath $engTmp))
+
+
+# ---------- 3.9.1: docs match the code ----------
+# Common names that the share summary does not hide (documented in README, LANDING and the guide)
+$ignoreVals = @('user', 'Users', 'ADMIN', 'Administrator', 'Guest', 'Public', 'Default', 'System', 'Windows', 'Microsoft', 'Network', 'Ethernet', 'Wi-Fi', 'WiFi', 'workgroup', 'None', 'N/A', '0000', 'To be filled by O.E.M.', 'Al')
+$notHidden = @($ignoreVals | Where-Object { (Protect-ShareText ('x ' + $_ + ' y') @([pscustomobject]@{ Kind = 'user'; Value = $_ })) -notmatch 'hidden' })
+Check '3.9.1 share summary: the documented common names and 1-2 character values are really not hidden' ($notHidden.Count -eq $ignoreVals.Count)
+Check '3.9.1 share summary: a similar but longer value (Admin-PC, Owner, Sam) is hidden' ((@('Admin-PC', 'Owner', 'Sam') | Where-Object { (Protect-ShareText ('x ' + $_ + ' y') @([pscustomobject]@{ Kind = 'user'; Value = $_ })) -notmatch 'hidden' }).Count -eq 0)
+$pubReadme2 = [IO.File]::ReadAllText((Join-Path $global:PublicRepoRoot 'README.md'))
+Check '3.9.1 docs list the common-names gap (README, LANDING, guide)' ($pubReadme2 -match 'Known gap' -and $pubReadme2 -match '`workgroup`' -and ([IO.File]::ReadAllText((Join-Path $global:PublicRepoRoot 'LANDING.md'))) -match 'Admin' -and ([IO.File]::ReadAllText((Join-Path $env:PCTK_ROOT 'README.txt'))) -match 'Not hidden: a PC name')
+# Connection check targets named in the docs are the ones in the code
+$netTargets = @($global:TK.NetPublic | ForEach-Object { [string]$_.Host }) + [string]$global:TK.NetDnsName
+Check '3.9.1 connection check targets in the code: 1.1.1.1, 8.8.8.8, www.microsoft.com, 20 pings each' (($netTargets -join ',') -eq '1.1.1.1,8.8.8.8,www.microsoft.com' -and $global:TK.NetPingCount -eq 20)
+Check '3.9.1 docs name exactly those targets (router, 1.1.1.1, 8.8.8.8, www.microsoft.com)' (@($netTargets | Where-Object { $pubReadme2 -notmatch [regex]::Escape($_) }).Count -eq 0 -and $pubReadme2 -match 'default gateway' -and $pubReadme2 -notmatch 'about 20 pings')
+# "Nothing is pre-ticked" is scoped where the code pre-ticks leftovers
+$guiNt = [IO.File]::ReadAllText((Join-Path $env:PCTK_TK 'Gui.ps1'))
+Check '3.9.1 the leftover chooser pre-ticks strong matches only (the one documented exception)' ($guiNt -match '\$cb\.IsChecked = \[bool\]\$it\.Strong')
+Check '3.9.1 docs scope "nothing is pre-ticked" (README, LANDING, START-HERE, guide)' (
+    $pubReadme2 -match 'One exception: after you uninstall an app' -and ([IO.File]::ReadAllText((Join-Path $global:PublicRepoRoot 'LANDING.md'))) -match 'One exception: after you' -and
+    ([IO.File]::ReadAllText((Join-Path $env:PCTK_ROOT 'START-HERE.txt'))) -match 'leftovers list ticks only clear matches' -and ([IO.File]::ReadAllText((Join-Path $env:PCTK_ROOT 'README.txt'))) -match 'one exception:\s+after you uninstall an app')
+Check '3.9.1 issue template says the version is in the window header' (([IO.File]::ReadAllText((Join-Path (Join-Path (Join-Path $global:PublicRepoRoot '.github') 'ISSUE_TEMPLATE') 'bug-report.yml'))) -match "window's header" -and $guiNt -match 'x:Name="VerText"')
+# Simple tab preview: device encryption sits under the scan step that really reads it
+$pvDev = @(Get-SimpleCheckPreview | Where-Object { $_.Text -match 'device encryption' })
+$stepForEnc = @(Get-HealthScanStepDefs | Where-Object { 'Reading device encryption status (read-only, no keys)...' -match $_.Match } | ForEach-Object { [string]$_.Label })
+Check '3.9.1 preview: device encryption is listed once, under the scan step that matches its real log line' ($pvDev.Count -eq 1 -and $stepForEnc.Count -eq 1 -and [string]$pvDev[0].Step -eq $stepForEnc[0] -and $stepForEnc[0] -eq 'Checking crashes and devices')
+Check '3.9.1 preview: every line is still in scan-step order' ((@(Get-SimpleCheckPreview | ForEach-Object { [array]::IndexOf(@(Get-HealthScanStepDefs | ForEach-Object { [string]$_.Label }), [string]$_.Step) }) -join ',') -eq '0,1,2,3,4,5,6,7,8,9,10')
+# PSScriptAnalyzer: the workflow must not filter by -Severity (that hides the rule that flags $home)
+$wfNt = [IO.File]::ReadAllText((Join-Path (Join-Path (Join-Path $global:PublicRepoRoot '.github') 'workflows') 'tests.yml'))
+Check '3.9.1 CI runs the analyzer without -Severity (the analyzer would hide its own Error findings with it) and fails on Error records' ($wfNt -match 'Invoke-ScriptAnalyzer -Path \./toolkit -Recurse\)' -and $wfNt -notmatch 'Invoke-ScriptAnalyzer[^\r\n]*-Severity' -and $wfNt -match "Severity -eq 'Error'")
+
+
+# ---------- 3.9.1: make-release.sh packs only what git would commit ----------
+$mrPath = Join-Path (Join-Path $global:PublicRepoRoot 'tools') 'make-release.sh'
+$mrSrc = [IO.File]::ReadAllText($mrPath)
+Check '3.9.1 make-release.sh builds from a scratch snapshot of the would-be-committed list and checks the ignore rules' ($mrSrc -match 'ls-files -z --cached --others --exclude-standard' -and $mrSrc -match 'check-ignore --no-index' -and $mrSrc -match 'mktemp -d' -and $mrSrc -match 'snap/tree/src/launcher')
+# Lists every file and folder under the real repo (relative path, plus size and SHA-256 for files), .git included, so a test
+# that writes into the repo can be caught. Read-only. Files and folders that git ignores (a suite log, Prefs, ...) are left out,
+# so they cannot make the check fail, EXCEPT the planted list below: those are gitignored on purpose, and a planted file in the
+# real tree must still be seen. toolkit/never-touch.json is always kept (a user's own list must not be overwritten).
+# If git cannot be run, nothing is left out (the snapshot then covers everything, as before).
+$mrPlantedRel = @('toolkit/Reports/planted-report.txt', 'toolkit/Toolkit/lib/planted.log', 'toolkit/Toolkit/lib/planted.bak', 'toolkit/never-touch.json')
+function Get-RepoIgnoredPaths([string]$Root, [string[]]$RelPaths) {
+    $ignored = @{}
+    if ($RelPaths.Count -eq 0 -or $null -eq (Get-Command git -ErrorAction SilentlyContinue)) { return $ignored }
+    try {
+        $psi = [System.Diagnostics.ProcessStartInfo]::new()
+        $psi.FileName = 'git'
+        # Default check-ignore (no --no-index): a tracked file is never reported as ignored, even if a rule matches it.
+        $psi.Arguments = '-c core.quotepath=false check-ignore -z --stdin -v'
+        $psi.WorkingDirectory = $Root
+        $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+        $psi.UseShellExecute = $false
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $outMs = [IO.MemoryStream]::new()
+        $outTask = $p.StandardOutput.BaseStream.CopyToAsync($outMs)
+        $errTask = $p.StandardError.ReadToEndAsync()
+        $inBytes = [Text.Encoding]::UTF8.GetBytes((($RelPaths -join "`0") + "`0"))
+        $p.StandardInput.BaseStream.Write($inBytes, 0, $inBytes.Length)
+        $p.StandardInput.Close()
+        $outTask.Wait(); [void]$errTask.Result; $p.WaitForExit()
+        if ($p.ExitCode -gt 1) { return $ignored }   # 0 = some ignored, 1 = none ignored, >1 = error
+        $parts = @([Text.Encoding]::UTF8.GetString($outMs.ToArray()) -split "`0")
+        for ($i = 3; $i -lt $parts.Count; $i += 4) { $ignored[$parts[$i].TrimEnd('/')] = $true }   # source, line, pattern, path
+    } catch { }
+    return $ignored
+}
+function Get-RepoTreeSnapshot([string]$Root) {
+    $rootFull = (Get-Item -LiteralPath $Root -Force).FullName.TrimEnd('\', '/')
+    $items = @(Get-ChildItem -LiteralPath $rootFull -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {
+        $rel = $_.FullName.Substring($rootFull.Length).TrimStart('\', '/').Replace('\', '/')
+        [pscustomobject]@{ Rel = $rel; IsDir = [bool]$_.PSIsContainer; Item = $_ }
+    })
+    $ask = @($items | ForEach-Object { if ($_.IsDir) { $_.Rel + '/' } else { $_.Rel } })
+    $ignored = Get-RepoIgnoredPaths $rootFull $ask
+    $lines = @(foreach ($it in $items) {
+        $keepAlways = ($mrPlantedRel -contains $it.Rel) -or (@($mrPlantedRel | Where-Object { $_.StartsWith($it.Rel + '/') }).Count -gt 0)
+        if ($ignored.ContainsKey($it.Rel) -and -not $keepAlways) { continue }
+        if ($it.IsDir) { 'D ' + $it.Rel } else { 'F ' + $it.Rel + ' ' + $it.Item.Length + ' ' + (Get-FileHash -LiteralPath $it.Item.FullName -Algorithm SHA256).Hash }
+    })
+    return @($lines | Sort-Object -CaseSensitive)
+}
+$mrRepoBefore = Get-RepoTreeSnapshot $global:PublicRepoRoot
+$haveTools = ($null -ne (Get-Command bash -ErrorAction SilentlyContinue)) -and ($null -ne (Get-Command git -ErrorAction SilentlyContinue)) -and ($null -ne (Get-Command python3 -ErrorAction SilentlyContinue)) -and (Test-Path -LiteralPath (Join-Path $global:PublicRepoRoot '.git'))
+if ($haveTools -and -not $onWindows) {
+    # The ignored files are planted in a COPY of the repo under $mrTmp, never in the real tree: a user could have their own
+    # never-touch.json or Reports there, and planting would overwrite it. make-release.sh works on the repo that holds it
+    # ("$(dirname "$0")/.."), so the copy's own tools/make-release.sh is run.
+    $mrTmp = Join-Path ([IO.Path]::GetTempPath()) ('pctk-mr-' + [guid]::NewGuid().ToString('N'))
+    $mrCopy = Join-Path $mrTmp 'repo-copy'
+    $plantedRel = $mrPlantedRel
+    try {
+        trap { Write-SuiteError $_; continue }
+        New-Item -ItemType Directory -Path $mrCopy -Force | Out-Null
+        Get-ChildItem -LiteralPath $global:PublicRepoRoot -Force | Copy-Item -Destination $mrCopy -Recurse -Force
+        $fakeExe = Join-Path $mrTmp 'fake.exe'
+        [IO.File]::WriteAllBytes($fakeExe, [byte[]]((0x4D, 0x5A) + [Text.Encoding]::Unicode.GetBytes('3.9.1.0')))
+        foreach ($rel in $plantedRel) {
+            $pp = Join-Path $mrCopy $rel
+            $d = Split-Path $pp
+            if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+            [IO.File]::WriteAllText($pp, 'planted')
+        }
+        $mrPlantedInCopy = @($plantedRel | Where-Object { Test-Path -LiteralPath (Join-Path $mrCopy $_) -PathType Leaf }).Count
+        Check '3.9.1 release-build test: the ignored files are planted in the copy of the repo (under the suite temp folder)' ($mrPlantedInCopy -eq $plantedRel.Count -and $mrCopy.StartsWith($mrTmp) -and -not $mrCopy.StartsWith($global:PublicRepoRoot)) ('planted in the copy: ' + $mrPlantedInCopy + ' of ' + $plantedRel.Count)
+        $env:LAUNCHER_EXE = $fakeExe
+        $o1 = Join-Path $mrTmp 'o1'; $o2 = Join-Path $mrTmp 'o2'
+        $mrCopyScript = Join-Path (Join-Path $mrCopy 'tools') 'make-release.sh'
+        & bash $mrCopyScript $o1 *> $null; $rc1 = $LASTEXITCODE
+        & bash $mrCopyScript $o2 *> $null; $rc2 = $LASTEXITCODE
+        Remove-Item Env:LAUNCHER_EXE -ErrorAction SilentlyContinue
+        $z1 = Join-Path $o1 'PC-Tune-up-Toolkit-3.9.1-public.zip'; $z2 = Join-Path $o2 'PC-Tune-up-Toolkit-3.9.1-public.zip'
+        Check '3.9.1 make-release.sh runs and names the zip after the app version' ($rc1 -eq 0 -and $rc2 -eq 0 -and (Test-Path -LiteralPath $z1) -and (Test-Path -LiteralPath $z2))
+        if ((Test-Path -LiteralPath $z1) -and (Test-Path -LiteralPath $z2)) {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zf = [IO.Compression.ZipFile]::OpenRead($z1)
+            try { $zn = @($zf.Entries | ForEach-Object { $_.FullName }) } finally { $zf.Dispose() }
+            Check '3.9.1 release zip leaves out planted ignored files (Reports, .log, .bak, never-touch.json)' (@($zn | Where-Object { $_ -match 'planted|Reports/|never-touch\.json$' }).Count -eq 0 -and $zn -contains 'never-touch.txt' -and $zn -contains 'START-HERE.txt' -and $zn -contains 'LICENSE.txt' -and $zn -contains 'PC Tune-up Toolkit.exe')
+            Check '3.9.1 release zip is reproducible: two builds, same SHA-256' ((Get-FileHash -LiteralPath $z1 -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $z2 -Algorithm SHA256).Hash)
+        }
+    } finally {
+        Remove-Item Env:LAUNCHER_EXE -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $mrTmp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+$mrRepoAfter = Get-RepoTreeSnapshot $global:PublicRepoRoot
+$mrRepoDiff = @(Compare-Object -ReferenceObject $mrRepoBefore -DifferenceObject $mrRepoAfter -CaseSensitive | ForEach-Object { $_.SideIndicator + ' ' + $_.InputObject })
+Check '3.9.1 release-build test: the real repo (files, sizes, SHA-256, folders, .git) is the same before and after' ($mrRepoDiff.Count -eq 0 -and $mrRepoBefore.Count -gt 0) ('differences (<= before, => after): ' + (($mrRepoDiff | Select-Object -First 20) -join ' | '))
+
+
+# ---------- 3.9.1: release docs ----------
+$rnTxt = [IO.File]::ReadAllText((Join-Path $global:PublicRepoRoot 'RELEASE-NOTES.md'))
+$clTxt = [IO.File]::ReadAllText((Join-Path $global:PublicRepoRoot 'CHANGELOG.md'))
+$rdTxt = [IO.File]::ReadAllText((Join-Path $global:PublicRepoRoot 'README.md'))
+$lnTxt = [IO.File]::ReadAllText((Join-Path $global:PublicRepoRoot 'LANDING.md'))
+$relLinks = @([regex]::Matches($rnTxt, '\]\(([^)]+)\)') | ForEach-Object { $_.Groups[1].Value })
+Check '3.9.1 RELEASE-NOTES.md links are all absolute https://github.com/NosBuilds/pc-tuneup-toolkit/ URLs' ($relLinks.Count -ge 3 -and @($relLinks | Where-Object { $_ -notmatch '^https://github\.com/NosBuilds/pc-tuneup-toolkit/' }).Count -eq 0)
+Check '3.9.1 RELEASE-NOTES.md, README and CHANGELOG all say first public release, internal history back to 2.1' ($rnTxt -match 'first public release of a tool whose internal history goes back to 2\.1' -and $clTxt -match 'first public release of a tool whose internal history goes back to 2\.1' -and ($rdTxt -replace '\s+', ' ') -match 'first public release of a tool whose internal history goes back to (version )?2\.1')
+Check '3.9.1 CHANGELOG has a dated 3.9.1 section on top, no Unreleased heading, and the old tag entry kept' ($clTxt -match '(?m)^## 3\.9\.1 - 2026-12-08$' -and $clTxt -notmatch '(?i)unreleased' -and $clTxt.IndexOf('## 3.9.1 - 2026-12-08') -lt $clTxt.IndexOf('## 3.9.0-public - 2026-12-06') -and $clTxt -match 'so the suite is 2557 passed, not 2558')
+Check '3.9.1 docs name the 3.9.1 zip, and no doc still points at the 3.9.0 zip as the download' ($rnTxt -match 'PC-Tune-up-Toolkit-3\.9\.1-public\.zip' -and $lnTxt -match 'PC-Tune-up-Toolkit-3\.9\.1-public\.zip' -and $rdTxt -match 'PC-Tune-up-Toolkit-3\.9\.1-public\.zip' -and $rnTxt -notmatch 'PC-Tune-up-Toolkit-3\.9\.0' -and $lnTxt -notmatch 'PC-Tune-up-Toolkit-3\.9\.0' -and $rdTxt -notmatch 'PC-Tune-up-Toolkit-3\.9\.0')
+Check '3.9.1 the README no longer says PSScriptAnalyzer does not flag the $home bug, and the correction is written down' ($rdTxt -notmatch 'is not\s+something PSScriptAnalyzer flags' -and $rdTxt -match 'That was wrong' -and $rdTxt -match 'PSAvoidAssignmentToAutomaticVariable' -and $clTxt -match 'does\*\* flag the `\$home`')
+Check '3.9.1 RELEASE-NOTES.md and CHANGELOG.md carry the same zip SHA-256' (($rnTxt -match 'SHA-256: `([0-9a-f]{64})`') -and $Matches[1] -and $clTxt.Contains($Matches[1]))
+
+
+# ---------- 3.9.1 touch-ups (a): the Done page's "copy to the Desktop" box starts unticked ----------
+$guiTu = [IO.File]::ReadAllText((Join-Path $env:PCTK_TK 'Gui.ps1'))
+$dcM = [regex]::Match($guiTu, '<CheckBox x:Name="DoneCopyDesktop"[^>]*>')
+Check '3.9.1 Done page: "Copy the visit report to the Desktop" starts unticked (no IsChecked in the XAML)' ($dcM.Success -and $dcM.Value -notmatch 'IsChecked')
+Check '3.9.1 no tick box in the window XAML is ticked by default' (@([regex]::Matches($guiTu, '<CheckBox[^>]*IsChecked="(?i)true"')).Count -eq 0)
+Check '3.9.1 Done page: ticking the box still copies the report, and the Done page copies only if the box is ticked' (
+    $guiTu -match "\(N 'DoneCopyDesktop'\)\.Add_Checked\(\{ if \(\`$script:DonePage\) \{ Start-CopyReportToDesktop \`$script:DonePage \} \}\)" -and
+    $guiTu -match "if \(\(N 'DoneCopyDesktop'\)\.IsChecked\) \{ Start-CopyReportToDesktop \`$script:DonePage \}")
+
+
+# ---------- 3.9.1 touch-ups (b) and (c): Chromium search templates, and no readable host = not known-good ----------
+$tplGood = @('{google:baseURL}search?q={searchTerms}', '{bing:baseURL}search?q={searchTerms}', '{google:baseURL}', '{GOOGLE:BASEURL}search?q=x',
+             '{google:baseURL}search?q={searchTerms}&{google:RLZ}{google:originalQueryForSuggestion}{google:assistedQueryStats}{google:searchFieldtrialParameter}{google:searchClient}{google:sourceId}ie={inputEncoding}',
+             '{bing:baseURL}search?q=%s&{bing:cvid}', '{google:baseURL}#q={searchTerms}', '{google:baseURL}/search')
+$tplBad = @('{evil:baseURL}search?q={searchTerms}', '{google:baseURL}evil.example/search?q=x', '{google:baseURL}.evil.example/', '{google:baseURL}@evil.example/',
+            '{google:baseURL}//evil.example/', '{google:baseURL}:{evil}/', '{google:baseURL}https://evil.example/', '{google:baseURL}\evil.example', '{bing:baseURL}evil.example',
+            '{google:baseURLX}search', 'https://evil.example/{google:baseURL}', '{google:suggestURL}search')
+Check '3.9.1 Chromium search templates {google:baseURL} and {bing:baseURL} with a path or query are known-good' (@($tplGood | Where-Object { -not (Test-IsKnownGoodWebHost $_) }).Count -eq 0)
+Check '3.9.1 a random {evil:...} template, or a known template followed by another host (//, @, leading . or :, a dotted name, a scheme, backslash), is not known-good' (@($tplBad | Where-Object { Test-IsKnownGoodWebHost $_ }).Count -eq 0)
+$noHost = @('//evil.example/', 'http://:80/', '', '   ', 'https://user@', 'http:///evil.example/', 'https://', 'https://.')
+Check '3.9.1 no readable host (//evil.example/, http://:80/, empty, whitespace, https://user@, http:///evil.example/) is not known-good' (@($noHost | Where-Object { Test-IsKnownGoodWebHost $_ }).Count -eq 0)
+Check '3.9.1 the exact browser pages and normal hosts are still known-good after fail-closed' ((@('chrome://newtab', 'about:newtab', 'edge://newtab', 'about:blank', 'https://www.google.com/', 'www.bing.com', 'microsoft-edge:https://www.bing.com/') | Where-Object { -not (Test-IsKnownGoodWebHost $_) }).Count -eq 0)
+Check '3.9.1 Get-UrlHost: protocol-relative //evil.example/ gives evil.example; bare host with port keeps the host; http:///evil.example/ has no host' ((Get-UrlHost '//evil.example/') -eq 'evil.example' -and (Get-UrlHost 'evil.example:8080') -eq 'evil.example' -and (Get-UrlHost 'http:///evil.example/') -eq '' -and (Get-UrlHost 'https://a.b@Evil.Example:8080/x') -eq 'evil.example')
+# Callers: an empty or blank homepage / startup / search value means unset, so it is not reported as a hijack
+$tuTmp = Join-Path ([IO.Path]::GetTempPath()) ('pctk-touch-' + [guid]::NewGuid().ToString('N'))
+$savedTmp = $engTmp
+$engTmp = $tuTmp
+$chBlank = New-ChromeProfile 'Blank 1' '{"homepage":"  ","session":{"startup_urls":[""," "]},"default_search_provider":{"name":"  ","search_url":" "}}'
+$chTpl = New-ChromeProfile 'Tpl 1' '{"default_search_provider":{"name":"Google","search_url":"{google:baseURL}search?q={searchTerms}"}}'
+$chTplEvil = New-ChromeProfile 'Tpl 2' '{"default_search_provider":{"name":"Google","search_url":"{google:baseURL}//evil.example/search?q={searchTerms}"}}'
+$chNoHost = New-ChromeProfile 'NoHost 1' '{"homepage":"//evil.example/"}'
+$chSlashHost = New-ChromeProfile 'NoHost 2' '{"homepage":"http://:80/"}'
+$ffBlank = New-FfProfile 'blankff' 'user_pref("browser.startup.homepage", " ");'
+$engTmp = $savedTmp
+$tuCh = @(Get-ChromiumPrefFindings @($chBlank, $chTpl, $chTplEvil, $chNoHost, $chSlashHost))
+Check '3.9.1 Chromium: blank homepage, startup and search values are not reported as hijacks' (@($tuCh | Where-Object { $_.Title -match 'Blank 1' }).Count -eq 0)
+Check '3.9.1 Chromium: the Google search template is not flagged; the same template followed by //evil.example/ is flagged' (@($tuCh | Where-Object { $_.Title -match 'Tpl 1' }).Count -eq 0 -and @($tuCh | Where-Object { $_.Kind -eq 'hijack' -and $_.Title -match 'Tpl 2 search engine' }).Count -eq 1)
+Check '3.9.1 Chromium: a homepage of //evil.example/ or http://:80/ is flagged' (@($tuCh | Where-Object { $_.Kind -eq 'hijack' -and $_.Title -match 'NoHost 1 homepage' }).Count -eq 1 -and @($tuCh | Where-Object { $_.Kind -eq 'hijack' -and $_.Title -match 'NoHost 2 homepage' }).Count -eq 1)
+Check '3.9.1 Firefox: a blank homepage value is not reported as a hijack' (@(Get-FirefoxPrefFindings @($ffBlank)).Count -eq 0)
+$tuPol = @(& {
+    function Get-PolicyString([string]$Key, [string]$Name) {
+        if ($Key -ne 'HKCU:\SOFTWARE\Policies\Google\Chrome') { return '' }
+        if ($Name -eq 'HomepageLocation') { return '   ' }
+        if ($Name -eq 'DefaultSearchProviderSearchURL') { return '{bing:baseURL}search?q={searchTerms}' }
+        return ''
+    }
+    function Get-PolicyValueNames([string]$PsPath) { return @() }
+    @(Get-BrowserPolicyFindings)
+})
+Check '3.9.1 policy: a blank homepage policy is not flagged, and a Bing search template policy is not flagged' ($tuPol.Count -eq 0)
+Remove-Item -LiteralPath $tuTmp -Recurse -Force -ErrorAction SilentlyContinue
+
+
+# ---------- 3.9.1 touch-up (d): a NON-terminating Get-Process error must become "could not be checked" ----------
+# The mock is an advanced function, so -ErrorAction Stop on the call turns its Write-Error into a terminating
+# error. If the call used -ErrorAction SilentlyContinue, the error would be swallowed and the check would look clean.
+$raNt = & {
+    function Get-UninstallDisplayNames { return @() }
+    function Get-StartupItems { return @() }
+    function Get-Process {
+        [CmdletBinding()] param()
+        Write-Error 'non-terminating process list error (test)'
+        return @([pscustomobject]@{ Name = 'notepad'; ProcessName = 'notepad'; Path = '' })
+    }
+    @(Get-RemoteAccessFindings)
+} 2>$null
+Check '3.9.1 a non-terminating Get-Process error = "Running apps could not be checked" (needs -ErrorAction Stop on the call)' (@($raNt | Where-Object { $_.Kind -eq 'notchecked' -and $_.Title -eq 'Running apps (could not be checked)' }).Count -eq 1)
+$raStNt = & {
+    function Get-UninstallDisplayNames { return @() }
+    function Get-Process { param($ErrorAction) return @() }
+    function Get-StartupItems {
+        [CmdletBinding()] param()
+        Write-Error 'non-terminating startup list error (test)'
+        return @()
+    }
+    @(Get-RemoteAccessFindings)
+} 2>$null
+Check '3.9.1 a non-terminating Get-StartupItems error = "Startup apps could not be checked" (Get-StartupItems is called inside try/catch)' (@($raStNt | Where-Object { $_.Kind -eq 'notchecked' -and $_.Title -eq 'Startup apps (could not be checked)' }).Count -eq 1)
+
+
+# ---------- 3.9.1 touch-ups: docs and the text-menu desktop-copy default ----------
+$qjTu = [IO.File]::ReadAllText((Join-Path $env:PCTK_LIB 'QuickJob.ps1'))
+Check '3.9.1 text menu: "Copy the before/after report to the Desktop?" defaults to No' ($qjTu -match "Read-YesNo 'Copy the before/after report to the Desktop\?' \`$false\)" -and $qjTu -notmatch "Read-YesNo 'Copy the before/after report to the Desktop\?' \`$true\)")
+$guideTu = [IO.File]::ReadAllText((Join-Path $env:PCTK_ROOT 'README.txt'))
+$landTu = [IO.File]::ReadAllText((Join-Path $global:PublicRepoRoot 'LANDING.md'))
+$readmeTu = [IO.File]::ReadAllText((Join-Path $global:PublicRepoRoot 'README.md'))
+Check '3.9.1 guide: says the Desktop copy box starts unticked, the text-menu question defaults to No, and a Desktop copy is not scrubbed and can carry the PC name' (($guideTu -replace '\s+', ' ') -match 'it starts unticked, and the copy is made only when you tick it' -and ($guideTu -replace '\s+', ' ') -match 'with No as the default' -and ($guideTu -replace '\s+', ' ') -match 'A copy on the Desktop is not scrubbed')
+Check '3.9.1 LANDING no longer says "ticks nothing for you" as a blanket claim, and scopes it with the leftovers exception' ($landTu -notmatch 'ticks nothing for you' -and ($landTu -replace '\s+', ' ') -match 'starts with nothing ticked \(one exception: the leftovers list after an uninstall ticks only clear matches\)')
+Check '3.9.1 guide intro lists the clock checks and the Defender quick scan among the optional online steps and points to REQUIREMENTS' (($guideTu -replace '\s+', ' ') -match 'the clock comparison and clock sync \(they ask a time server\), the Defender quick scan' -and $guideTu -match 'The full list is under REQUIREMENTS below')
+Check '3.9.1 guide share-summary list includes camera device names, as the summary itself says' (($guideTu -replace '\s+', ' ') -match 'printer, audio, Bluetooth and camera device names' -and ([IO.File]::ReadAllText((Join-Path $env:PCTK_LIB 'Report.ps1'))) -match 'printer, audio, Bluetooth and camera device names')
+Check '3.9.1 docs do not use first-person "I did not run"' (@(@($readmeTu, $landTu, $guideTu, [IO.File]::ReadAllText((Join-Path $global:PublicRepoRoot 'RELEASE-NOTES.md')), [IO.File]::ReadAllText((Join-Path $global:PublicRepoRoot 'CHANGELOG.md'))) | Where-Object { $_ -match '\bI (did|have|ran)\b' }).Count -eq 0)
+
+# ---------- 3.9.1: the suite and the app run on Windows PowerShell 5.1 as well as pwsh ----------
+# These guard the mistakes the first real Windows 10 / PowerShell 5.1 run found. The patterns are built from pieces so this
+# block does not match itself.
+$ptAll = [IO.File]::ReadAllText($PSCommandPath)
+# everything above this block, without whole-line comments (this block and the comments name the patterns on purpose)
+$ptSuite = (($ptAll -split '# ---------- 3\.9\.1: the suite and the app run on Windows PowerShell')[0] -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
+$ptApp = (@(Get-ChildItem -LiteralPath (Join-Path $global:PublicRepoRoot 'toolkit') -Recurse -File | Where-Object { $_.Extension -ieq '.ps1' } | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n")
+$ptBs = [string][char]92
+$ptPatInclude = 'Literal' + 'Path[^\r\n|]*\s-Incl' + 'ude\b'
+$ptPatPshome = '\$PSH' + 'OME[^\r\n]*pw' + 'sh'
+$ptPatIsWin = '\$Is' + 'Windows\b'
+$ptPatQuad = [regex]::Escape("-replace '" + ($ptBs * 2) + "', '" + ($ptBs * 4) + "'")
+Check '3.9.1 portability: no -LiteralPath together with -Include (Windows PowerShell 5.1 ignores -Include then and returns every file)' (($ptSuite -notmatch $ptPatInclude) -and ($ptApp -notmatch $ptPatInclude)) ('suite: ' + [regex]::Match($ptSuite, $ptPatInclude).Value + ' / app: ' + [regex]::Match($ptApp, $ptPatInclude).Value)
+Check '3.9.1 portability: nested scripts start the current PowerShell, not a pwsh next to $PSHOME (5.1 has no pwsh there)' ($ptSuite -notmatch $ptPatPshome -and $ptApp -notmatch $ptPatPshome)
+Check '3.9.1 portability: no $IsWindows (it does not exist in 5.1); the suite uses $onWindows' ($ptSuite -notmatch $ptPatIsWin -and $ptApp -notmatch $ptPatIsWin)
+Check '3.9.1 portability: no -replace that turns one backslash into four (a .NET replacement text has no escapes)' ($ptSuite -notmatch $ptPatQuad -and $ptApp -notmatch $ptPatQuad)
+Check '3.9.1 portability: a failing check can print a reason line, and a suite error is counted as a FAIL (the run goes on)' ($ptSuite -match "Write-Host \('  reason: '" -and $ptSuite -match "FAIL  suite error \(not a check\)")
+Check '3.9.1 portability: tests that make links fall back to a junction and SKIP when no link can be made' ($ptSuite -match 'function New-TestLink' -and $ptSuite -match '-ItemType Junction' -and $ptSuite -notmatch "Check 'appdata: could create links for the test'")
+$ptLinkWord = 'Symbolic' + 'Link'
+$ptLinkMake = [regex]::Matches($ptSuite, 'New-Item -ItemType ' + $ptLinkWord).Count
+Check '3.9.1 portability: a symbolic link is only made inside New-TestLink (no direct link making that can throw), which falls back to a junction' ($ptLinkMake -eq 1 -and $ptSuite -match '(?s)function New-TestLink.{0,900}ItemType Junction') ('direct link-making calls in the suite: ' + $ptLinkMake + ' (expected 1, the one inside New-TestLink)')
+Check '3.9.1 portability: every Out-String that captures output for -match has -Width 4096 (5.1 wraps at the console width otherwise)' (@([regex]::Matches($ptSuite, 'Out-String\)')).Count -eq 0) ('Out-String without -Width: ' + @([regex]::Matches($ptSuite, 'Out-String\)')).Count)
+# Best-effort guard for the 5.1 ".Count of one object" bug. It finds "$name = & {" (also "$name = (& {") at any indentation
+# that is not written as "$name = @(& {", and looks for "$name.Count" or "$name[<n>]" only until $name is assigned again (by "=" or by
+# "foreach ($name in ...)"), because short names such as $m are reused later in the suite. It does not see other ways of
+# capturing a block (for example .Invoke()) or a variable that is counted inside a different scope.
+$ptCapBad = @()
+$ptLines = $ptAll -split "`r?`n"
+for ($i = 0; $i -lt $ptLines.Count; $i++) {
+    if ($ptLines[$i] -match '^\s*#') { continue }
+    $ptM = [regex]::Match($ptLines[$i], '^\s*\$(\w+)\s*=\s*\(?\s*& \{')
+    if (-not $ptM.Success) { continue }
+    $ptV = [regex]::Escape($ptM.Groups[1].Value)
+    for ($j = $i + 1; $j -lt $ptLines.Count; $j++) {
+        if ([regex]::IsMatch($ptLines[$j], '(^\s*|;\s*|{\s*)\$' + $ptV + '\s*=[^=]') -or [regex]::IsMatch($ptLines[$j], '\bforeach\s*\(\s*\$' + $ptV + '\s+in\b')) { break }
+        if ([regex]::IsMatch($ptLines[$j], '\$' + $ptV + '(\.Count\b|\[\d)')) { $ptCapBad += ('$' + $ptM.Groups[1].Value + ' (suite line ' + ($i + 1) + ')'); break }
+    }
+}
+Check '3.9.1 portability: a captured block whose result is counted or indexed is wrapped in @() (on 5.1 a single PSCustomObject has no .Count)' ($ptCapBad.Count -eq 0) ('not wrapped: ' + ($ptCapBad -join ', '))
+# Best-effort guard: collects the path given to each New-TestLink call (a variable is replaced by the value it was last
+# assigned before the call), then looks for Remove-Item (or an alias) whose path is one of those, directly or through a
+# variable assigned before it. It also walks every pipeline (PipelineAst.PipelineElements): when a later element of a
+# pipeline is Remove-Item (or an alias), the expressions piped into it (an earlier element itself, or the path arguments of
+# an earlier command such as "Get-Item <path> | Remove-Item") are checked the same way, so "$link | Remove-Item" is flagged.
+# It does not follow paths built in other ways, it does not look inside script blocks (ForEach-Object { Remove-Item $_ }),
+# and it does not flag deleting a parent folder of a link with -Recurse.
+$ptTok = $null; $ptErr = $null
+$ptAst = [System.Management.Automation.Language.Parser]::ParseInput($ptAll, [ref]$ptTok, [ref]$ptErr)
+function Get-PtNorm([string]$Text) { $y = $Text.Trim(); if ($y.StartsWith('(') -and $y.EndsWith(')')) { $y = $y.Substring(1, $y.Length - 2).Trim() }; ($y -replace '\s+', ' ' -replace '"', "'") }
+$ptAssigns = @($ptAst.FindAll({ $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true) | Sort-Object { $_.Extent.StartOffset })
+function Resolve-PtPath([string]$Expr, [int]$BeforeOffset) {
+    $n = Get-PtNorm $Expr
+    if ($n -match '^\$\w+$') {
+        $last = $null
+        foreach ($a in $ptAssigns) { if ($a.Extent.EndOffset -lt $BeforeOffset -and $a.Left.Extent.Text -eq $n) { $last = $a } }
+        if ($last) { return (Get-PtNorm $last.Right.Extent.Text) }
+    }
+    return $n
+}
+$ptCmds = @($ptAst.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true))
+$ptLinkPaths = @()
+foreach ($c in $ptCmds) {
+    if ($c.GetCommandName() -ne 'New-TestLink') { continue }
+    $ptArg = $c.CommandElements[1].Extent.Text
+    $ptLinkPaths += (Resolve-PtPath $ptArg $c.Extent.StartOffset)
+    if ((Get-PtNorm $ptArg) -match '^\$\w+$') { $ptLinkPaths += (Get-PtNorm $ptArg) }
+}
+$ptLinkPaths = @($ptLinkPaths | Select-Object -Unique)
+$ptLinkDelBad = @()
+foreach ($c in $ptCmds) {
+    if ([string]$c.GetCommandName() -notmatch '(^|\\)(Remove-Item|ri|rm|del|erase|rd|rmdir)$') { continue }
+    foreach ($pe in @($c.CommandElements | Select-Object -Skip 1 | Where-Object { $_ -isnot [System.Management.Automation.Language.CommandParameterAst] })) {
+        $ptR = Resolve-PtPath $pe.Extent.Text $c.Extent.StartOffset
+        $ptRaw = Get-PtNorm $pe.Extent.Text
+        foreach ($lp in $ptLinkPaths) { if ($ptR -eq $lp -or $ptRaw -eq $lp) { $ptLinkDelBad += ('suite line ' + $c.Extent.StartLineNumber + ': ' + $c.Extent.Text) } }
+    }
+}
+# Piped deletes: "Remove-Item" as a later element of a pipeline.
+$ptPipes = @($ptAst.FindAll({ $args[0] -is [System.Management.Automation.Language.PipelineAst] }, $true))
+foreach ($pl in $ptPipes) {
+    $ptEls = @($pl.PipelineElements)
+    for ($k = 1; $k -lt $ptEls.Count; $k++) {
+        $ptDel = $ptEls[$k]
+        if ($ptDel -isnot [System.Management.Automation.Language.CommandAst]) { continue }
+        if ([string]$ptDel.GetCommandName() -notmatch '(^|\\)(Remove-Item|ri|rm|del|erase|rd|rmdir)$') { continue }
+        for ($q = 0; $q -lt $k; $q++) {
+            $ptUp = $ptEls[$q]
+            $ptCands = @()
+            # The whole earlier element (for example "$link" or "Join-Path $oLink 'outside'"), plus the path arguments of an
+            # earlier command (for example "<path>" in "Get-Item -LiteralPath <path>").
+            $ptCands = @($ptUp.Extent.Text)
+            if ($ptUp -is [System.Management.Automation.Language.CommandAst]) {
+                $ptCands += @($ptUp.CommandElements | Select-Object -Skip 1 | Where-Object { $_ -isnot [System.Management.Automation.Language.CommandParameterAst] } | ForEach-Object { $_.Extent.Text })
+            }
+            foreach ($cand in $ptCands) {
+                $ptR = Resolve-PtPath $cand $ptDel.Extent.StartOffset
+                $ptRaw = Get-PtNorm $cand
+                foreach ($lp in $ptLinkPaths) {
+                    if ($ptR -eq $lp -or $ptRaw -eq $lp) { $ptLinkDelBad += ('suite line ' + $ptDel.Extent.StartLineNumber + ': ' + $pl.Extent.Text + ' (piped)') }
+                }
+            }
+        }
+    }
+}
+$ptLinkDelBad = @($ptLinkDelBad | Select-Object -Unique)
+Check '3.9.1 portability: a link made by New-TestLink is removed with Remove-TestLink, not Remove-Item (Remove-Item -Force on a junction threw a null-reference error on 5.1)' ($ptAst -and $ptErr.Count -eq 0 -and $ptSuite -match '(?s)function Remove-TestLink.{0,300}\[IO\.Directory\]::Delete' -and $ptLinkPaths.Count -ge 6 -and $ptLinkDelBad.Count -eq 0) ('Remove-Item on a link path: ' + ($ptLinkDelBad -join ' | ') + '; link paths found: ' + $ptLinkPaths.Count + '; parse errors: ' + $ptErr.Count)
+Check '3.9.1 portability: the suite keeps its temp files in one private folder that a try/finally deletes' ($ptAll -match 'pctk-suite-' -and $ptAll -match '(?s)\} finally \{\s+foreach \(\$suiteVar in .*?Remove-Item -LiteralPath \$suiteTemp -Recurse -Force' -and $ptAll -match 'trap \{ Write-SuiteError \$_; continue \}')
+
+} finally {
+    foreach ($suiteVar in @('TEMP', 'TMP', 'TMPDIR')) {
+        if ($null -eq $suiteSavedTemp[$suiteVar]) { Remove-Item -LiteralPath ('Env:' + $suiteVar) -ErrorAction SilentlyContinue } else { Set-Item -LiteralPath ('Env:' + $suiteVar) -Value $suiteSavedTemp[$suiteVar] }
+    }
+    # Only the folder this run made, and only if it is still where and what it should be.
+    if ((Split-Path -Leaf $suiteTemp) -like 'pctk-suite-*' -and (Split-Path -Parent $suiteTemp).TrimEnd('\', '/') -eq $suiteTempBase.TrimEnd('\', '/')) {
+        Remove-Item -LiteralPath $suiteTemp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+$suiteLeft = @(Get-ChildItem -LiteralPath $suiteTempBase -Force -Filter 'pctk-suite-*' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -eq $suiteTemp })
+Check 'the suite deleted its private temp folder (and so every pctk-* folder it made)' ($suiteLeft.Count -eq 0) { 'still there: ' + $suiteTemp + ' with ' + @(Get-ChildItem -LiteralPath $suiteTemp -Force -Recurse -ErrorAction SilentlyContinue).Count + ' items' }
+
+Write-Host ("Passed: $pass   Failed: $fail   Pending (need the exe): $pending   Skipped: $skipCount")
 if ($fail -gt 0) { exit 1 } else { exit 0 }
 

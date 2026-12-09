@@ -315,7 +315,6 @@ while ($true) {
             '67' { Show-WorkSchoolText; Wait-Key }
             '68' { Show-HealthTrendText; Wait-Key }
             '69' { Show-VisitReceiptText; Wait-Key }
-            '70' { Show-HealthTrendText; Wait-Key }
             '71' { Show-NeverTouchPackText; Wait-Key }
             '74' { Show-BackupFirstText; Wait-Key }
             '75' { Show-TechHandoffText; Wait-Key }

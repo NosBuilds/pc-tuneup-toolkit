@@ -1,0 +1,85 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-suite:
+    name: Test suite (pwsh, Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PowerShell version
+        shell: pwsh
+        run: $PSVersionTable.PSVersion.ToString()
+      - name: Run the offline test suite (every Windows call is mocked)
+        shell: pwsh
+        run: pwsh -NoProfile -File tests/test-suite.ps1
+
+  script-analyzer:
+    name: PSScriptAnalyzer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PSScriptAnalyzer 1.25.0
+        shell: pwsh
+        run: |
+          Set-PSRepository PSGallery -InstallationPolicy Trusted
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force
+      - name: Analyze (fails on Error-severity findings; warnings are listed, not fatal)
+        shell: pwsh
+        run: |
+          # Do not add -Severity here. Run with -Severity Error, PSScriptAnalyzer 1.25.0 reported nothing for the
+          # 3.9.0 Sketchy.ps1; run unfiltered it reported 5 Error findings (PSAvoidAssignmentToAutomaticVariable on $home).
+          $all = @(Invoke-ScriptAnalyzer -Path ./toolkit -Recurse) + @(Invoke-ScriptAnalyzer -Path ./tests -Recurse)
+          'Findings by severity:'
+          $all | Group-Object Severity | ForEach-Object { '  ' + $_.Name + ': ' + $_.Count }
+          'Findings by rule:'
+          $all | Group-Object RuleName | Sort-Object Count -Descending | ForEach-Object { '  ' + $_.Name + ': ' + $_.Count }
+          $errors = @($all | Where-Object Severity -eq 'Error')
+          $errors | ForEach-Object { '::error file=' + $_.ScriptPath + ',line=' + $_.Line + '::' + $_.RuleName + ': ' + $_.Message }
+          if ($errors.Count -gt 0) { exit 1 }
+
+  windows:
+    # Experimental: it cannot turn the badge red. The suite was written on pwsh 7 on Linux; its first real run on Windows 10
+    # (Windows PowerShell 5.1) found test-only problems that are fixed in 3.9.1. The fourth run on a real Windows 10 PC
+    # (Windows PowerShell 5.1), with those fixes, passed: 2673 passed, 0 failed, 1 skipped (by design).
+    # Look at the job summary (FAIL / SKIP lines with their "reason:" lines) after the first run. When both
+    # runs below pass, delete the continue-on-error line so that Windows failures count.
+    name: Test suite on Windows (experimental)
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the offline test suite (PowerShell 7)
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File tests/test-suite.ps1 *>&1 | Tee-Object -FilePath suite-pwsh7.log
+          exit $LASTEXITCODE
+      - name: Run the offline test suite (Windows PowerShell 5.1)
+        if: always()
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\test-suite.ps1 *>&1 | Tee-Object -FilePath suite-ps51.log
+          exit $LASTEXITCODE
+      - name: Summary of failures and skips
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($f in 'suite-pwsh7.log', 'suite-ps51.log') {
+            if (-not (Test-Path $f)) { continue }
+            '### ' + $f | Add-Content $env:GITHUB_STEP_SUMMARY
+            '```' | Add-Content $env:GITHUB_STEP_SUMMARY
+            Select-String -Path $f -Pattern '^(FAIL|SKIP|Passed:)|^  reason:' | ForEach-Object { $_.Line } | Add-Content $env:GITHUB_STEP_SUMMARY
+            '```' | Add-Content $env:GITHUB_STEP_SUMMARY
+          }
+      - name: Keep the full logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: suite-logs-windows
+          path: suite-*.log

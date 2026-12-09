@@ -1,3 +1,5 @@
+# Reference copy of Get-ShareSecrets as it was in 2.1 (batch 2). The test suite loads it and checks that the
+# current version (one CIM session and time limits) still collects exactly the same list of private values.
 function Get-ShareSecrets {
     $list = New-Object System.Collections.ArrayList
     $add = { param($Kind, $Value) $v = ([string]$Value).Trim(); if ($v) { [void]$list.Add([pscustomobject]@{ Kind = $Kind; Value = $v }) } }

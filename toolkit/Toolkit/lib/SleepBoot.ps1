@@ -434,7 +434,7 @@ function ConvertTo-BootTrend($Scan) {
         elseif ($older -gt 0 -and (-$diff) -ge $global:TK.BootTrendMinSec -and ((-$diff) / $older * 100) -ge $global:TK.BootTrendPct) { $trend = 'faster' }
         else { $trend = 'steady' }
     }
-    $top = @($off.Values | Sort-Object @{ Expression = { $_.DelayMs }; Descending = $true }, @{ Expression = { $_.Times }; Descending = $true } | Select-Object -First $global:TK.BootTopOffenders)
+    $top = @($off.Values | Sort-Object @{ Expression = { $_.DelayMs }; Descending = $true }, @{ Expression = { $_.Times }; Descending = $true }, @{ Expression = { $_.Name }; Descending = $false } | Select-Object -First $global:TK.BootTopOffenders)
     return [pscustomobject]@{ Boots = @($boots); Median = $median; Latest = $latest; Trend = $trend; OlderMedian = $older; NewerMedian = $newer; Offenders = $top; OffenderCount = @($off.Values).Count; FieldProblem = (Get-BootFieldProblem $Scan.Events) }
 }
 

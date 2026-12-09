@@ -1,7 +1,9 @@
 PC TUNE-UP TOOLKIT - CHANGELOG (older versions)
 =========================================================================
-What changed in each version before 3.9. The current version is
-described in README.txt next to the app.
+What changed in each version from 2.1 to 3.8. This file is not
+updated for new versions: the current version is described in
+README.txt next to the app ("WHAT'S NEW"), and the source repository's
+CHANGELOG.md lists every change since the public 3.9.0 release.
 
 WHAT'S NEW IN 3.8
 - One main flow: Simple > Check my PC > Fix ticked items. Clean,
