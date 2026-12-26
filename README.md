@@ -1,5 +1,35 @@
 # PC Tune-up Toolkit
 
+## ⬇ [Download for Windows (free)](https://github.com/NosBuilds/pc-tuneup-toolkit/releases/latest)
+
+On the release page, under **Assets**, download **`PC-Tune-up-Toolkit-3.9.1-public.zip`**. Don't use the green
+**Code** button, that's the source code (it has no app to double-click).
+
+It finds what's slowing down a Windows 10 or 11 PC and helps you fix it. It changes nothing unless you tick it and confirm.
+
+## Quick start
+
+1. Download `PC-Tune-up-Toolkit-3.9.1-public.zip` from the link above.
+2. Right-click the zip and choose **Extract All**. Don't run anything from inside the zip.
+3. Open the extracted folder and double-click **PC Tune-up Toolkit** (red lightning icon).
+4. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**. This happens because this free
+   open-source app isn't code-signed.
+5. On the **Simple** tab, click **Check my PC**. It only looks, and changes nothing. Then tick what you want fixed and
+   click **Fix ticked items**.
+
+## Words you might see
+
+- **Startup apps**: programs that open by themselves when Windows starts. Too many of them can make the PC slow to start.
+- **Restore point**: a saved snapshot of Windows settings that Windows can roll back to if a change causes trouble. The
+  app makes one before its first change.
+- **Browser hijack**: a browser's homepage or search engine was changed to a site you didn't pick, often by unwanted software.
+- **Admin (administrator)**: a Windows account allowed to change system settings. A few checks and fixes need it, and
+  **Restart as admin** asks Windows for it once. Saying No is fine; every read-only check still works.
+- **Fast Startup**: a Windows setting that helps the PC start faster after a shutdown.
+- **File History**: Windows' built-in backup of your personal files. The app only checks it and never starts a backup.
+- **Device encryption**: Windows locking the drive so other people can't read it. The app only checks whether it is on,
+  and never shows the key.
+
 [![tests](https://github.com/NosBuilds/pc-tuneup-toolkit/actions/workflows/tests.yml/badge.svg)](https://github.com/NosBuilds/pc-tuneup-toolkit/actions/workflows/tests.yml)
 
 A consent-first tune-up and health-check app for Windows 10 and 11, written in PowerShell with a WPF window.
@@ -10,10 +40,6 @@ Version **3.9.1** · [MIT License](LICENSE) · by NosBuilds ([github.com/NosBuil
 
 This is the first public release of a tool whose internal history goes back to version 2.1. New here after being burned
 by a scammy "PC cleaner"? Start with [LANDING.md](LANDING.md).
-
-> **No warranty.** This is hobby software for tidying PCs. It comes "as is" (see [LICENSE](LICENSE)). It changes
-> Windows settings and can delete files and uninstall apps when you tell it to. Back up what matters and read the
-> confirmation prompts. It is not code-signed and has not been tested on every Windows setup.
 
 ## Screenshots
 
@@ -97,10 +123,11 @@ wireless network report (`netsh wlan show wlanreport`) reads Windows' own logs a
 **Easiest: the release zip.**
 
 1. Download `PC-Tune-up-Toolkit-3.9.1-public.zip` from this repository's
-   [Releases page](https://github.com/NosBuilds/pc-tuneup-toolkit/releases). Its SHA-256 is in
-   [`RELEASE-NOTES.md`](RELEASE-NOTES.md) and [`CHANGELOG.md`](CHANGELOG.md) so you can check the download.
-2. Right-click the zip > *Properties* > tick *Unblock* > *OK*, then extract the whole zip (do not run it from inside the
-   zip).
+   [Releases page](https://github.com/NosBuilds/pc-tuneup-toolkit/releases).
+2. Extract the whole zip (right-click > *Extract All*); do not run it from inside the zip.
+   Optional: right-click the zip > *Properties* > tick *Unblock* > *OK* before extracting.
+   Optional: check the download. Its SHA-256 is in [`RELEASE-NOTES.md`](RELEASE-NOTES.md) and
+   [`CHANGELOG.md`](CHANGELOG.md); in PowerShell, `Get-FileHash .\PC-Tune-up-Toolkit-3.9.1-public.zip -Algorithm SHA256`.
 3. Double-click **`PC Tune-up Toolkit.exe`** (red lightning icon). It only starts the same PowerShell scripts as
    `Start.cmd`, which is next to it if the .exe is blocked.
 4. Windows may say "Windows protected your PC" because the app is not code-signed. That is expected; use *More info*,
@@ -234,6 +261,12 @@ its own guard against assigning to read-only variables as a second line of defen
 passed (2673 passed, 0 failed, 1 skipped by design); it lists its FAIL and SKIP lines in the job summary and keeps the full logs.
 
 `tests/render-sample-report.ps1` renders the HTML report from a made-up PC for documentation.
+
+## No warranty
+
+> **No warranty.** This is hobby software for tidying PCs. It comes "as is" (see [LICENSE](LICENSE)). It changes
+> Windows settings and can delete files and uninstall apps when you tell it to. Back up what matters and read the
+> confirmation prompts. It is not code-signed and has not been tested on every Windows setup.
 
 ## Limitations
 
